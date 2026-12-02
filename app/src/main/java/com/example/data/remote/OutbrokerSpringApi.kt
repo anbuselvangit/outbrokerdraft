@@ -16,6 +16,9 @@ import retrofit2.http.Query
  * Designed so the Android client can switch seamlessly from local Room persistence to a Railway-deployed Spring Boot API.
  */
 interface OutbrokerSpringApi {
+    @GET("health")
+    suspend fun checkHealth(): Response<ApiEnvelopeDto<HealthPayloadDto>>
+
     @POST("auth/register")
     suspend fun register(@Body request: RegisterRequestDto): Response<AuthResponseDto>
 
@@ -132,3 +135,17 @@ data class PagedPropertiesDto(
 )
 
 data class AdminDecisionDto(val note: String)
+
+data class ApiEnvelopeDto<T>(
+    val success: Boolean,
+    val message: String,
+    val data: T? = null,
+    val timestamp: String? = null
+)
+
+data class HealthPayloadDto(
+    val status: String,
+    val service: String,
+    val version: String? = null,
+    val serverTime: String? = null
+)

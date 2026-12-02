@@ -1,0 +1,4 @@
+logging:
+  level:
+    com.outbroker: DEBUG
+    org.springframework.web: INFO

@@ -133,6 +133,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
     val notifications by vm.notifications.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadNotificationCount.collectAsStateWithLifecycle()
     val blueprintProgress by vm.blueprintProgressMap.collectAsStateWithLifecycle()
+    val backendHealthStatus by vm.backendHealthStatus.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -537,7 +538,9 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     onToggleUserStatus = vm::adminToggleUserStatus,
                                     onResolveReport = vm::adminResolveReport,
                                     onUpdateSetting = vm::adminUpdateSetting,
-                                    onDeleteProperty = { vm.ownerRemoveProperty(it, deletePermanently = true) }
+                                    onDeleteProperty = { vm.ownerRemoveProperty(it, deletePermanently = true) },
+                                    backendHealthStatus = backendHealthStatus,
+                                    onTestBackendHealth = vm::checkBackendHealth
                                 )
                                 else -> ProfileAndRoleHubScreen(
                                     user = activeUser,

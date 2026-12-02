@@ -117,7 +117,9 @@ fun AdminControlCenterScreen(
     onToggleUserStatus: (Long, String) -> Unit,
     onResolveReport: (Long, Long, ReportStatus, Boolean, String) -> Unit,
     onUpdateSetting: (String, String) -> Unit,
-    onDeleteProperty: (Long) -> Unit
+    onDeleteProperty: (Long) -> Unit,
+    backendHealthStatus: String? = null,
+    onTestBackendHealth: (String) -> Unit = {}
 ) {
     var selectedReviewPropertyId by remember { mutableStateOf<Long?>(null) }
 
@@ -251,7 +253,9 @@ fun AdminControlCenterScreen(
             AdminSection.ACTIVITY_LOGS -> AdminActivityLogsSection(logs = activityLogs)
             AdminSection.SETTINGS -> AdminSettingsSection(
                 settings = settings,
-                onUpdateSetting = onUpdateSetting
+                backendHealthStatus = backendHealthStatus,
+                onUpdateSetting = onUpdateSetting,
+                onTestBackendHealth = onTestBackendHealth
             )
         }
     }
@@ -1003,12 +1007,14 @@ private fun AuditLogCard(log: AdminActivityLogEntity) {
 @Composable
 private fun AdminSettingsSection(
     settings: Map<String, String>,
-    onUpdateSetting: (String, String) -> Unit
+    backendHealthStatus: String?,
+    onUpdateSetting: (String, String) -> Unit,
+    onTestBackendHealth: (String) -> Unit
 ) {
     var expiryDays by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_EXPIRY_DAYS] ?: "90") }
     var dupRadius by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_DUPLICATE_RADIUS_M] ?: "250") }
     var reapprovalEnabled by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_REAPPROVAL_ON_EDIT] != "false") }
-    var backendUrl by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_BACKEND_URL] ?: "https://api.outbroker.up.railway.app/api/v1") }
+    var backendUrl by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_BACKEND_URL] ?: "http://10.0.2.2:8080/api/v1/") }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -1065,10 +1071,33 @@ private fun AdminSettingsSection(
                     OutlinedTextField(
                         value = backendUrl,
                         onValueChange = { backendUrl = it },
-                        label = { Text("Spring Boot Railway API Base URL") },
+                        label = { Text("Spring Boot API Base URL (/api/v1/)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (!backendHealthStatus.isNullOrBlank()) {
+                        val isOk = backendHealthStatus.startsWith("Connected")
+                        Surface(
+                            color = if (isOk) StatusApprovedBg else StatusPendingBg,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = backendHealthStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isOk) StatusApprovedText else StatusPendingText,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { onTestBackendHealth(backendUrl) },
+                        border = BorderStroke(1.dp, OutbrokerRed),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_test_backend_health")
+                    ) {
+                        Text("Test Backend Connection (GET /api/v1/health)")
+                    }
                     Button(
                         onClick = {
                             onUpdateSetting(DatabaseSeeder.KEY_EXPIRY_DAYS, expiryDays.ifBlank { "90" })

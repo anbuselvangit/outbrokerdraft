@@ -28,6 +28,7 @@ import com.example.data.model.UserRole
 import com.example.data.model.UserStatus
 import com.example.data.model.VisitStatus
 import com.example.data.model.VisitWithDetails
+import com.example.data.remote.NetworkModule
 import com.example.data.repository.OutbrokerRepository
 import com.example.data.repository.SecurityUtils
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -84,6 +85,9 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
     // Admin active section (11 mandatory modules)
     private val _activeAdminSection = MutableStateFlow(AdminSection.DASHBOARD)
     val activeAdminSection: StateFlow<AdminSection> = _activeAdminSection.asStateFlow()
+
+    private val _backendHealthStatus = MutableStateFlow<String?>(null)
+    val backendHealthStatus: StateFlow<String?> = _backendHealthStatus.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -618,6 +622,32 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
                 onSuccess = { emitMessage("Platform setting saved.") },
                 onFailure = { emitMessage(it.message ?: "Failed to save setting") }
             )
+        }
+    }
+
+    fun checkBackendHealth(baseUrl: String) {
+        viewModelScope.launch {
+            _backendHealthStatus.value = "Checking ${NetworkModule.normalizeBaseUrl(baseUrl)}health ..."
+            runCatching {
+                val api = NetworkModule.createApi(baseUrl)
+                val response = api.checkHealth()
+                if (response.isSuccessful) {
+                    val body = response.body()
+                    val status = body?.data?.status ?: "UP"
+                    val service = body?.data?.service ?: "outbroker-api"
+                    val version = body?.data?.version ?: "0.1.0"
+                    "Connected ($status) • $service v$version"
+                } else {
+                    "HTTP ${response.code()} — ${response.message()}"
+                }
+            }.onSuccess { msg ->
+                _backendHealthStatus.value = msg
+                emitMessage(msg)
+            }.onFailure { err ->
+                val msg = "Backend unreachable: ${err.localizedMessage ?: "Start outbroker-backend on port 8080"}"
+                _backendHealthStatus.value = msg
+                emitMessage(msg)
+            }
         }
     }
 
