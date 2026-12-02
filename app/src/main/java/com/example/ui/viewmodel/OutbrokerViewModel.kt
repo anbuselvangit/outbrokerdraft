@@ -1,0 +1,640 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.DatabaseSeeder
+import com.example.data.local.OutbrokerDatabase
+import com.example.data.local.SessionManager
+import com.example.data.model.AdminActivityLogEntity
+import com.example.data.model.AdminAnalytics
+import com.example.data.model.AdminSection
+import com.example.data.model.ApprovalHistoryEntity
+import com.example.data.model.DuplicateMatch
+import com.example.data.model.EnquiryWithDetails
+import com.example.data.model.ListingPurpose
+import com.example.data.model.NotificationEntity
+import com.example.data.model.PropertyEntity
+import com.example.data.model.PropertyFull
+import com.example.data.model.PropertyReportEntity
+import com.example.data.model.PropertyStatus
+import com.example.data.model.ReportStatus
+import com.example.data.model.ReportWithDetails
+import com.example.data.model.SearchFilter
+import com.example.data.model.SortOption
+import com.example.data.model.SystemSettingEntity
+import com.example.data.model.UserEntity
+import com.example.data.model.UserRole
+import com.example.data.model.UserStatus
+import com.example.data.model.VisitStatus
+import com.example.data.model.VisitWithDetails
+import com.example.data.repository.OutbrokerRepository
+import com.example.data.repository.SecurityUtils
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class PendingOtpRegistration(
+    val fullName: String,
+    val email: String,
+    val phone: String,
+    val password: String,
+    val role: UserRole,
+    val city: String,
+    val expectedOtp: String = "482910"
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class OutbrokerViewModel(application: Application) : AndroidViewModel(application) {
+    private val db = OutbrokerDatabase.getInstance(application)
+    private val sessionManager = SessionManager(application)
+    private val repository = OutbrokerRepository(db, sessionManager)
+
+    private val _isDbReady = MutableStateFlow(false)
+    val isDbReady: StateFlow<Boolean> = _isDbReady.asStateFlow()
+
+    private val _snackbarMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val snackbarMessage: SharedFlow<String> = _snackbarMessage.asSharedFlow()
+
+    private val _pendingOtpRegistration = MutableStateFlow<PendingOtpRegistration?>(null)
+    val pendingOtpRegistration: StateFlow<PendingOtpRegistration?> = _pendingOtpRegistration.asStateFlow()
+
+    // Search & Comparison state
+    private val _searchFilter = MutableStateFlow(SearchFilter())
+    val searchFilter: StateFlow<SearchFilter> = _searchFilter.asStateFlow()
+
+    private val _comparePropertyIds = MutableStateFlow<Set<Long>>(emptySet())
+    val comparePropertyIds: StateFlow<Set<Long>> = _comparePropertyIds.asStateFlow()
+
+    // Reference coordinate (Bengaluru Central by default for nearby distance calculations)
+    private val _userReferenceCoords = MutableStateFlow(12.9716 to 77.5946)
+    val userReferenceCoords: StateFlow<Pair<Double, Double>> = _userReferenceCoords.asStateFlow()
+
+    // Admin active section (11 mandatory modules)
+    private val _activeAdminSection = MutableStateFlow(AdminSection.DASHBOARD)
+    val activeAdminSection: StateFlow<AdminSection> = _activeAdminSection.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.initializeDatabase()
+            _isDbReady.value = true
+        }
+    }
+
+    val currentUser: StateFlow<UserEntity?> = repository.activeUserIdFlow
+        .flatMapLatest { id -> if (id != null) repository.observeUser(id) else flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val allUsers: StateFlow<List<UserEntity>> = repository.allUsersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val favouriteIds: StateFlow<Set<Long>> = currentUser
+        .flatMapLatest { user ->
+            if (user != null) repository.observeFavouriteIds(user.id).map { it.toSet() }
+            else flowOf(emptySet())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val notifications: StateFlow<List<NotificationEntity>> = currentUser
+        .flatMapLatest { user ->
+            if (user != null) repository.observeNotifications(user.id) else flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val unreadNotificationCount: StateFlow<Int> = notifications
+        .map { list -> list.count { !it.isRead } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    // Hydrated master list (used internally to derive role-scoped views cleanly)
+    private val allHydratedProperties: StateFlow<List<PropertyFull>> = combine(
+        repository.allPropertiesAdminFlow,
+        repository.allImagesFlow,
+        repository.allAmenitiesFlow,
+        allUsers,
+        favouriteIds
+    ) { properties, images, amenities, users, favIds ->
+        val imagesByProp = images.groupBy { it.propertyId }
+        val amenitiesByProp = amenities.groupBy { it.propertyId }
+        val usersById = users.associateBy { it.id }
+        val (refLat, refLng) = _userReferenceCoords.value
+
+        properties.map { prop ->
+            val owner = usersById[prop.ownerId]
+            PropertyFull(
+                property = prop,
+                images = imagesByProp[prop.id].orEmpty(),
+                amenities = amenitiesByProp[prop.id].orEmpty().map { it.amenityName },
+                ownerName = owner?.fullName ?: "Verified Owner",
+                ownerPhone = owner?.phone ?: "+91 90000 00000",
+                ownerEmail = owner?.email ?: "",
+                isFavourited = favIds.contains(prop.id),
+                distanceKm = SecurityUtils.distanceKm(refLat, refLng, prop.latitude, prop.longitude)
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // STRICTLY APPROVED-ONLY PUBLIC LISTINGS (Tenant = RENT, Buyer = SALE)
+    val publicDiscoveryProperties: StateFlow<List<PropertyFull>> = combine(
+        currentUser,
+        allHydratedProperties,
+        searchFilter
+    ) { user, allProps, filter ->
+        val purpose = if (user?.roleEnum == UserRole.BUYER) ListingPurpose.SALE else ListingPurpose.RENT
+        allProps
+            .filter { it.property.statusEnum == PropertyStatus.APPROVED && it.property.purposeEnum == purpose }
+            .filter { item ->
+                val p = item.property
+                val matchesQuery = filter.query.isBlank() ||
+                    p.title.contains(filter.query, ignoreCase = true) ||
+                    p.locality.contains(filter.query, ignoreCase = true) ||
+                    p.city.contains(filter.query, ignoreCase = true) ||
+                    p.address.contains(filter.query, ignoreCase = true)
+                val matchesCity = filter.city == "All Cities" || p.city.equals(filter.city, ignoreCase = true)
+                val matchesType = filter.propertyType == null || p.typeEnum == filter.propertyType
+                val matchesBhk = filter.bhk == null || p.bhk == filter.bhk
+                val matchesFurnishing = filter.furnishing == null || p.furnishingEnum == filter.furnishing
+                val matchesTenantPref = filter.tenantPreference == null || p.tenantPrefEnum == filter.tenantPreference
+                val matchesMin = filter.minPrice == null || p.priceAmount >= filter.minPrice
+                val matchesMax = filter.maxPrice == null || p.priceAmount <= filter.maxPrice
+                val matchesAmenities = filter.selectedAmenities.isEmpty() ||
+                    filter.selectedAmenities.all { req -> item.amenities.any { it.equals(req, ignoreCase = true) } }
+                val matchesRadius = filter.maxRadiusKm == null || (item.distanceKm ?: 999.0) <= filter.maxRadiusKm
+
+                matchesQuery && matchesCity && matchesType && matchesBhk && matchesFurnishing &&
+                    matchesTenantPref && matchesMin && matchesMax && matchesAmenities && matchesRadius
+            }
+            .let { list ->
+                when (filter.sortOption) {
+                    SortOption.NEWEST -> list.sortedByDescending { it.property.updatedAt }
+                    SortOption.PRICE_LOW_HIGH -> list.sortedBy { it.property.priceAmount }
+                    SortOption.PRICE_HIGH_LOW -> list.sortedByDescending { it.property.priceAmount }
+                    SortOption.AREA_HIGH_LOW -> list.sortedByDescending { it.property.areaSqft }
+                }
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val savedProperties: StateFlow<List<PropertyFull>> = combine(
+        allHydratedProperties,
+        favouriteIds
+    ) { allProps, favIds ->
+        allProps.filter { it.property.statusEnum == PropertyStatus.APPROVED && favIds.contains(it.property.id) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val compareProperties: StateFlow<List<PropertyFull>> = combine(
+        allHydratedProperties,
+        comparePropertyIds
+    ) { allProps, ids ->
+        allProps.filter { it.property.statusEnum == PropertyStatus.APPROVED && ids.contains(it.property.id) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // OWNER SCOPED LISTINGS
+    val ownerProperties: StateFlow<List<PropertyFull>> = combine(
+        currentUser,
+        allHydratedProperties
+    ) { user, allProps ->
+        if (user == null) emptyList() else allProps.filter { it.property.ownerId == user.id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // ADMIN FULL LISTINGS
+    val adminAllProperties: StateFlow<List<PropertyFull>> = allHydratedProperties
+
+    val approvalHistoryList: StateFlow<List<ApprovalHistoryEntity>> = repository.allApprovalHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val adminActivityLogs: StateFlow<List<AdminActivityLogEntity>> = repository.activityLogsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val systemSettings: StateFlow<Map<String, String>> = repository.settingsFlow
+        .map { list -> list.associate { it.key to it.value } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val enquiriesWithDetails: StateFlow<List<EnquiryWithDetails>> = combine(
+        repository.allEnquiriesFlow,
+        allHydratedProperties,
+        allUsers
+    ) { enquiries, props, users ->
+        val propsById = props.associateBy { it.property.id }
+        val usersById = users.associateBy { it.id }
+        enquiries.map { e ->
+            val p = propsById[e.propertyId]?.property
+            EnquiryWithDetails(
+                enquiry = e,
+                propertyTitle = p?.title ?: "Property #${e.propertyId}",
+                propertyLocality = p?.let { "${it.locality}, ${it.city}" } ?: "",
+                senderName = usersById[e.senderId]?.fullName ?: "User",
+                senderPhone = usersById[e.senderId]?.phone ?: "",
+                ownerName = usersById[e.ownerId]?.fullName ?: "Owner"
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val visitsWithDetails: StateFlow<List<VisitWithDetails>> = combine(
+        repository.allVisitsFlow,
+        allHydratedProperties,
+        allUsers
+    ) { visits, props, users ->
+        val propsById = props.associateBy { it.property.id }
+        val usersById = users.associateBy { it.id }
+        visits.map { v ->
+            val p = propsById[v.propertyId]?.property
+            VisitWithDetails(
+                visit = v,
+                propertyTitle = p?.title ?: "Property #${v.propertyId}",
+                propertyLocality = p?.let { "${it.locality}, ${it.city}" } ?: "",
+                visitorName = usersById[v.visitorId]?.fullName ?: "Visitor",
+                visitorPhone = usersById[v.visitorId]?.phone ?: "",
+                ownerName = usersById[v.ownerId]?.fullName ?: "Owner"
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val reportsWithDetails: StateFlow<List<ReportWithDetails>> = combine(
+        repository.allReportsFlow,
+        allHydratedProperties,
+        allUsers
+    ) { reports, props, users ->
+        val propsById = props.associateBy { it.property.id }
+        val usersById = users.associateBy { it.id }
+        reports.map { r ->
+            val p = propsById[r.propertyId]?.property
+            ReportWithDetails(
+                report = r,
+                propertyTitle = p?.title ?: "Property #${r.propertyId}",
+                propertyStatus = p?.statusEnum ?: PropertyStatus.PENDING_APPROVAL,
+                reporterName = usersById[r.reporterId]?.fullName ?: "User"
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val adminAnalytics: StateFlow<AdminAnalytics> = combine(
+        allUsers,
+        allHydratedProperties,
+        repository.allReportsFlow,
+        repository.allEnquiriesFlow,
+        repository.allVisitsFlow
+    ) { users, props, reports, enquiries, visits ->
+        AdminAnalytics(
+            totalUsers = users.size,
+            activeUsers = users.count { it.statusEnum == UserStatus.ACTIVE },
+            suspendedUsers = users.count { it.statusEnum == UserStatus.SUSPENDED },
+            totalProperties = props.size,
+            pendingProperties = props.count { it.property.statusEnum == PropertyStatus.PENDING_APPROVAL },
+            changesRequestedProperties = props.count { it.property.statusEnum == PropertyStatus.CHANGES_REQUESTED },
+            approvedProperties = props.count { it.property.statusEnum == PropertyStatus.APPROVED },
+            rejectedProperties = props.count { it.property.statusEnum == PropertyStatus.REJECTED },
+            rentCount = props.count { it.property.purposeEnum == ListingPurpose.RENT },
+            saleCount = props.count { it.property.purposeEnum == ListingPurpose.SALE },
+            openReports = reports.count { it.status == ReportStatus.OPEN.name },
+            totalEnquiries = enquiries.size,
+            totalVisits = visits.size,
+            cityCounts = props.groupingBy { it.property.city }.eachCount()
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AdminAnalytics())
+
+    val blueprintProgressMap: StateFlow<Map<Int, Set<Int>>> = repository.blueprintProgressFlow
+        .map { list ->
+            list.associate { entity ->
+                val set = entity.completedTasksCsv.split(",")
+                    .mapNotNull { it.trim().toIntOrNull() }
+                    .toSet()
+                entity.phaseId to set
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    // --- Helper Queries ---
+    fun findPropertyById(id: Long): PropertyFull? {
+        val user = currentUser.value
+        val candidate = allHydratedProperties.value.firstOrNull { it.property.id == id } ?: return null
+        // Role-based read isolation: Tenant/Buyer can only view APPROVED listings
+        if (user != null && (user.roleEnum == UserRole.TENANT || user.roleEnum == UserRole.BUYER)) {
+            if (candidate.property.statusEnum != PropertyStatus.APPROVED) return null
+        }
+        return candidate
+    }
+
+    fun getDuplicateMatchesFor(property: PropertyEntity): List<DuplicateMatch> {
+        val radius = systemSettings.value[DatabaseSeeder.KEY_DUPLICATE_RADIUS_M]?.toDoubleOrNull() ?: 250.0
+        return SecurityUtils.detectPotentialDuplicates(
+            target = property,
+            allProperties = allHydratedProperties.value.map { it.property },
+            radiusMeters = radius
+        )
+    }
+
+    // --- Actions ---
+    fun emitMessage(msg: String) {
+        _snackbarMessage.tryEmit(msg)
+    }
+
+    fun login(email: String, password: String, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            repository.login(email, password).fold(
+                onSuccess = {
+                    _searchFilter.value = SearchFilter()
+                    emitMessage("Welcome back, ${it.fullName} (${it.roleEnum.label})")
+                },
+                onFailure = { onError(it.message ?: "Login failed") }
+            )
+        }
+    }
+
+    fun quickRoleLogin(role: UserRole) {
+        val email = when (role) {
+            UserRole.TENANT -> "tenant@outbroker.in"
+            UserRole.BUYER -> "buyer@outbroker.in"
+            UserRole.OWNER -> "owner@outbroker.in"
+            UserRole.ADMIN -> "admin@outbroker.in"
+        }
+        viewModelScope.launch {
+            repository.quickDemoLogin(email).fold(
+                onSuccess = {
+                    _searchFilter.value = SearchFilter()
+                    emitMessage("Signed in as ${it.fullName} (${it.roleEnum.label})")
+                },
+                onFailure = { emitMessage(it.message ?: "Unable to switch account") }
+            )
+        }
+    }
+
+    fun beginRegistrationWithOtp(
+        fullName: String,
+        email: String,
+        phone: String,
+        password: String,
+        role: UserRole,
+        city: String,
+        onValidationError: (String) -> Unit
+    ) {
+        if (fullName.isBlank()) return onValidationError("Full name is required.")
+        if (!SecurityUtils.isValidEmail(email)) return onValidationError("Enter a valid email address.")
+        if (!SecurityUtils.isValidPhone(phone)) return onValidationError("Enter a valid 10-digit mobile number.")
+        if (password.length < 6) return onValidationError("Password must be at least 6 characters.")
+        if (role == UserRole.ADMIN) return onValidationError("Admin accounts cannot be self-registered.")
+
+        _pendingOtpRegistration.value = PendingOtpRegistration(
+            fullName = fullName.trim(),
+            email = email.trim(),
+            phone = phone.trim(),
+            password = password,
+            role = role,
+            city = city.ifBlank { "Bengaluru" }
+        )
+    }
+
+    fun cancelOtpRegistration() {
+        _pendingOtpRegistration.value = null
+    }
+
+    fun verifyOtpAndCompleteRegistration(enteredOtp: String, onError: (String) -> Unit) {
+        val pending = _pendingOtpRegistration.value ?: return
+        if (enteredOtp.trim() != pending.expectedOtp) {
+            onError("Invalid OTP code. Use ${pending.expectedOtp} for verification.")
+            return
+        }
+        viewModelScope.launch {
+            repository.registerUser(
+                fullName = pending.fullName,
+                email = pending.email,
+                phone = pending.phone,
+                password = pending.password,
+                role = pending.role,
+                city = pending.city
+            ).fold(
+                onSuccess = {
+                    _pendingOtpRegistration.value = null
+                    emitMessage("Account verified! Welcome to OUTBROKER, ${it.fullName}.")
+                },
+                onFailure = { onError(it.message ?: "Registration failed.") }
+            )
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            repository.logout()
+            _comparePropertyIds.value = emptySet()
+            _searchFilter.value = SearchFilter()
+            emitMessage("Signed out securely. Your data remains saved in the database.")
+        }
+    }
+
+    fun updateSearchFilter(transform: (SearchFilter) -> SearchFilter) {
+        _searchFilter.value = transform(_searchFilter.value)
+    }
+
+    fun resetSearchFilter() {
+        _searchFilter.value = SearchFilter()
+    }
+
+    fun toggleCompare(propertyId: Long) {
+        val current = _comparePropertyIds.value
+        if (current.contains(propertyId)) {
+            _comparePropertyIds.value = current - propertyId
+        } else {
+            if (current.size >= 3) {
+                emitMessage("You can compare up to 3 properties side-by-side.")
+            } else {
+                _comparePropertyIds.value = current + propertyId
+                emitMessage("Added to Buyer Comparison (${current.size + 1}/3)")
+            }
+        }
+    }
+
+    fun toggleFavourite(propertyId: Long) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.toggleFavourite(user, propertyId).fold(
+                onSuccess = { saved -> emitMessage(if (saved) "Saved to Favourites" else "Removed from Favourites") },
+                onFailure = { emitMessage(it.message ?: "Action failed") }
+            )
+        }
+    }
+
+    fun sendEnquiry(propertyId: Long, message: String, onSuccess: () -> Unit) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.sendEnquiry(user, propertyId, message).fold(
+                onSuccess = {
+                    emitMessage("Enquiry sent directly to the Owner!")
+                    onSuccess()
+                },
+                onFailure = { emitMessage(it.message ?: "Failed to send enquiry") }
+            )
+        }
+    }
+
+    fun replyToEnquiry(enquiryId: Long, senderId: Long, propertyId: Long, reply: String) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.replyToEnquiry(user, enquiryId, senderId, propertyId, reply).fold(
+                onSuccess = { emitMessage("Reply sent to prospective tenant/buyer.") },
+                onFailure = { emitMessage(it.message ?: "Could not send reply") }
+            )
+        }
+    }
+
+    fun scheduleVisit(propertyId: Long, date: String, slot: String, notes: String, onSuccess: () -> Unit) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.scheduleVisit(user, propertyId, date, slot, notes).fold(
+                onSuccess = {
+                    emitMessage("Property visit requested for $date ($slot)")
+                    onSuccess()
+                },
+                onFailure = { emitMessage(it.message ?: "Could not schedule visit") }
+            )
+        }
+    }
+
+    fun updateVisitStatus(visitId: Long, visitorId: Long, propertyId: Long, status: VisitStatus) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.updateVisitStatus(user, visitId, visitorId, propertyId, status).fold(
+                onSuccess = { emitMessage("Visit marked as ${status.label}") },
+                onFailure = { emitMessage(it.message ?: "Could not update visit") }
+            )
+        }
+    }
+
+    fun reportProperty(propertyId: Long, category: String, details: String, onSuccess: () -> Unit) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.reportProperty(user, propertyId, category, details).fold(
+                onSuccess = {
+                    emitMessage("Suspicious listing reported to Admin Moderation.")
+                    onSuccess()
+                },
+                onFailure = { emitMessage(it.message ?: "Could not submit report") }
+            )
+        }
+    }
+
+    // --- Owner Listing Actions ---
+    fun submitProperty(
+        draft: PropertyEntity,
+        imageRefs: List<String>,
+        amenities: List<String>,
+        onSuccess: () -> Unit
+    ) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.submitNewProperty(user, draft, imageRefs, amenities).fold(
+                onSuccess = {
+                    emitMessage("Submitted! Status set to PENDING_APPROVAL awaiting Admin review.")
+                    onSuccess()
+                },
+                onFailure = { emitMessage(it.message ?: "Submission failed") }
+            )
+        }
+    }
+
+    fun editProperty(
+        updated: PropertyEntity,
+        imageRefs: List<String>,
+        amenities: List<String>,
+        onSuccess: () -> Unit
+    ) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.editProperty(user, updated, imageRefs, amenities).fold(
+                onSuccess = { reapprovalTriggered ->
+                    val msg = if (reapprovalTriggered) {
+                        "Listing updated & moved to PENDING_APPROVAL for mandatory Admin re-verification."
+                    } else {
+                        "Listing details updated."
+                    }
+                    emitMessage(msg)
+                    onSuccess()
+                },
+                onFailure = { emitMessage(it.message ?: "Update failed") }
+            )
+        }
+    }
+
+    fun ownerRemoveProperty(propertyId: Long, deletePermanently: Boolean) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.ownerDeactivateOrDeleteProperty(user, propertyId, deletePermanently).fold(
+                onSuccess = { emitMessage(if (deletePermanently) "Property deleted permanently." else "Property deactivated.") },
+                onFailure = { emitMessage(it.message ?: "Action failed") }
+            )
+        }
+    }
+
+    // --- Admin Panel Actions ---
+    fun selectAdminSection(section: AdminSection) {
+        _activeAdminSection.value = section
+    }
+
+    fun adminDecideProperty(propertyId: Long, decision: PropertyStatus, reason: String, onSuccess: () -> Unit = {}) {
+        val admin = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.adminDecideProperty(admin, propertyId, decision, reason).fold(
+                onSuccess = {
+                    emitMessage("Property ${decision.label}. Owner notified & audit log recorded.")
+                    onSuccess()
+                },
+                onFailure = { emitMessage(it.message ?: "Admin action failed") }
+            )
+        }
+    }
+
+    fun adminToggleUserStatus(targetUserId: Long, reason: String) {
+        val admin = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.adminToggleUserStatus(admin, targetUserId, reason).fold(
+                onSuccess = { emitMessage("User account status updated & logged.") },
+                onFailure = { emitMessage(it.message ?: "Failed to update user") }
+            )
+        }
+    }
+
+    fun adminResolveReport(reportId: Long, propertyId: Long, status: ReportStatus, suspendListing: Boolean, note: String) {
+        val admin = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.adminResolveReport(admin, reportId, propertyId, status, suspendListing, note).fold(
+                onSuccess = { emitMessage("Report ${status.label} & logged in audit trail.") },
+                onFailure = { emitMessage(it.message ?: "Could not resolve report") }
+            )
+        }
+    }
+
+    fun adminUpdateSetting(key: String, value: String) {
+        val admin = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.adminUpdateSetting(admin, key, value).fold(
+                onSuccess = { emitMessage("Platform setting saved.") },
+                onFailure = { emitMessage(it.message ?: "Failed to save setting") }
+            )
+        }
+    }
+
+    fun markNotificationRead(id: Long) {
+        viewModelScope.launch { repository.markNotificationRead(id) }
+    }
+
+    fun markAllNotificationsRead() {
+        val user = currentUser.value ?: return
+        viewModelScope.launch { repository.markAllNotificationsRead(user.id) }
+    }
+
+    fun toggleBlueprintTask(phaseId: Int, taskIndex: Int) {
+        val current = blueprintProgressMap.value[phaseId].orEmpty()
+        val updated = if (current.contains(taskIndex)) current - taskIndex else current + taskIndex
+        viewModelScope.launch {
+            repository.saveBlueprintProgress(phaseId, updated)
+        }
+    }
+}

@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "OUTBROKER",
+  "description": "Zero-brokerage 4-role real estate marketplace (Tenant, Buyer, Owner, Admin) with mandatory Admin Property Approval & Verification workflow and an integrated 18-section NoBroker Teardown & OUTBROKER Architecture Blueprint Explorer.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,3 +1,16 @@
 <resources>
-    <string name="app_name">My Application</string>
+    <string name="app_name">OUTBROKER</string>
+    <string name="brand_tagline">Verified Direct Real Estate • Zero Brokerage</string>
+    <string name="nav_discover">Discover</string>
+    <string name="nav_saved">Saved</string>
+    <string name="nav_activity">Activity</string>
+    <string name="nav_compare">Compare</string>
+    <string name="nav_my_properties">Listings</string>
+    <string name="nav_add_property">Post</string>
+    <string name="nav_leads">Leads</string>
+    <string name="nav_profile">Profile</string>
+    <string name="nav_blueprint">Blueprint</string>
+    <string name="admin_approval_title">Property Approval &amp; Verification</string>
+    <string name="error_suspended_account">Your account has been suspended by an administrator.</string>
+    <string name="error_invalid_credentials">Invalid email or password. Please verify your details.</string>
 </resources>
