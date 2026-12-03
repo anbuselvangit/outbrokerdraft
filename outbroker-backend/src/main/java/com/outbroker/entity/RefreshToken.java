@@ -24,6 +24,9 @@ public class RefreshToken {
     @Column(name = "token_hash", nullable = false, unique = true, length = 128)
     private String tokenHash;
 
+    @Column(name = "session_jti", length = 64)
+    private String sessionJti;
+
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
@@ -43,6 +46,8 @@ public class RefreshToken {
     public void setUserId(Long userId) { this.userId = userId; }
     public String getTokenHash() { return tokenHash; }
     public void setTokenHash(String tokenHash) { this.tokenHash = tokenHash; }
+    public String getSessionJti() { return sessionJti; }
+    public void setSessionJti(String sessionJti) { this.sessionJti = sessionJti; }
     public Instant getExpiresAt() { return expiresAt; }
     public void setExpiresAt(Instant expiresAt) { this.expiresAt = expiresAt; }
     public boolean isRevoked() { return revoked; }

@@ -108,6 +108,30 @@ describe('OUTBROKER Admin Web Dashboard — Module 1', () => {
           },
         });
       }
+      if (url.endsWith('/admin/dashboard/summary')) {
+        return jsonResponse({
+          success: true,
+          message: 'Dashboard summary loaded',
+          data: {
+            totalProperties: 12,
+            pendingApproval: 4,
+            underReview: 2,
+            approvedProperties: 5,
+            rejectedProperties: 1,
+            changesRequested: 0,
+            documentsPendingVerification: 3,
+            totalUsers: 28,
+            recentPending: [],
+          },
+        });
+      }
+      if (url.includes('/admin/properties')) {
+        return jsonResponse({
+          success: true,
+          message: 'Approval queue loaded',
+          data: { content: [], page: 0, size: 10, totalElements: 0, totalPages: 1 },
+        });
+      }
       if (url.endsWith('/admin/auth/me')) {
         const authHeader = (init?.headers as Record<string, string>)?.Authorization;
         expect(authHeader).toBe('Bearer jwt-admin-access-token');
@@ -156,10 +180,10 @@ describe('OUTBROKER Admin Web Dashboard — Module 1', () => {
     await user.click(screen.getByTestId('verify-session-button'));
     expect(await screen.findByText(/Session verified with Spring Boot/i)).toBeInTheDocument();
 
-    // Navigate to Pending Properties section and back
+    // Navigate to live Pending Properties Queue section and back to Dashboard
     await user.click(screen.getByTestId('nav-pending_properties'));
-    expect(await screen.findByText('Scheduled for Module 2')).toBeInTheDocument();
-    await user.click(screen.getByText('Back to Admin Dashboard'));
+    expect(await screen.findByTestId('property-approval-queue-table')).toBeInTheDocument();
+    await user.click(screen.getByTestId('nav-dashboard'));
     expect(await screen.findByText('Welcome, Chief Admin')).toBeInTheDocument();
 
     // Sign Out Confirmation modal revokes server session and returns to Admin Login
@@ -173,8 +197,10 @@ describe('OUTBROKER Admin Web Dashboard — Module 1', () => {
     expect(logoutCalls).toHaveLength(1);
   });
 
-  it('displays First-Run Initial Admin Setup when setupRequired is true and claims initial admin account', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  it('displays First-Run Initial Admin Setup when setupRequired is true and sends X-Admin-Setup-Secret header', async () => {
+    let capturedSetupSecretHeader: string | undefined;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith('/health')) {
         return jsonResponse({ success: true, message: 'OK', data: { status: 'UP', service: 'outbroker-api' } });
@@ -186,7 +212,25 @@ describe('OUTBROKER Admin Web Dashboard — Module 1', () => {
           data: { setupRequired: true, envManaged: false, message: 'Setup required' },
         });
       }
+      if (url.endsWith('/admin/dashboard/summary')) {
+        return jsonResponse({
+          success: true,
+          message: 'OK',
+          data: {
+            totalProperties: 0,
+            pendingApproval: 0,
+            underReview: 0,
+            approvedProperties: 0,
+            rejectedProperties: 0,
+            changesRequested: 0,
+            documentsPendingVerification: 0,
+            totalUsers: 1,
+            recentPending: [],
+          },
+        });
+      }
       if (url.endsWith('/admin/auth/setup')) {
+        capturedSetupSecretHeader = (init?.headers as Record<string, string>)?.['X-Admin-Setup-Secret'];
         return jsonResponse(
           {
             success: true,
@@ -218,6 +262,10 @@ describe('OUTBROKER Admin Web Dashboard — Module 1', () => {
 
     expect(await screen.findByText('Create Initial OUTBROKER Administrator')).toBeInTheDocument();
 
+    await user.type(
+      screen.getByLabelText('Deployment Setup Secret (X-Admin-Setup-Secret)'),
+      'SuperSecretBootstrapToken2026!'
+    );
     await user.type(screen.getByLabelText('Full Name'), 'Founder Admin');
     await user.type(screen.getByLabelText('Admin Email'), 'founder@outbroker.in');
     await user.type(screen.getByLabelText('Contact Phone'), '+91 9876543210');
@@ -226,5 +274,6 @@ describe('OUTBROKER Admin Web Dashboard — Module 1', () => {
 
     await user.click(screen.getByTestId('admin-setup-submit'));
     expect(await screen.findByText('Welcome, Founder Admin')).toBeInTheDocument();
+    expect(capturedSetupSecretHeader).toBe('SuperSecretBootstrapToken2026!');
   });
 });

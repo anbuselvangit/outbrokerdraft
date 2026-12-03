@@ -24,7 +24,7 @@ import java.util.Set;
 @Service
 public class CustomerAuthService {
 
-    private static final Set<String> CUSTOMER_ROLES = Set.of("TENANT", "BUYER", "OWNER");
+    private static final Set<String> CUSTOMER_ROLES = Set.of("TENANT", "BUYER", "OWNER", "AGENT", "BROKER");
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -137,14 +137,16 @@ public class CustomerAuthService {
     }
 
     private AuthDtos.AuthTokenResponse issueCustomerTokens(User user) {
+        String sessionJti = java.util.UUID.randomUUID().toString();
         String access = jwtTokenProvider.generateAccessToken(
-                user.getId(), user.getEmail(), user.getRole(), JwtTokenProvider.AUDIENCE_CUSTOMER
+                user.getId(), user.getEmail(), user.getRole(), JwtTokenProvider.AUDIENCE_CUSTOMER, sessionJti
         );
         String refresh = jwtTokenProvider.generateRefreshToken(user.getId(), JwtTokenProvider.AUDIENCE_CUSTOMER);
 
         RefreshToken entity = new RefreshToken();
         entity.setUserId(user.getId());
         entity.setTokenHash(JwtTokenProvider.sha256Hex(refresh));
+        entity.setSessionJti(sessionJti);
         entity.setExpiresAt(Instant.now().plusMillis(jwtTokenProvider.getRefreshExpirationMs()));
         entity.setRevoked(false);
         refreshTokenRepository.save(entity);

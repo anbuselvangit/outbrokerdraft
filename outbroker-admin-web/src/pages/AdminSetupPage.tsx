@@ -5,9 +5,8 @@ import { useAdminAuth } from '../context/AdminAuthContext';
 import { ApiClientError } from '../services/apiClient';
 
 /**
- * Rendered ONLY when the backend reports setupRequired === true
- * (zero Admin accounts exist in PostgreSQL and OUTBROKER_ADMIN_* env vars are not set).
- * Permanently locks itself on the backend after the first Administrator is created.
+ * Rendered ONLY when the backend explicitly reports setupRequired === true
+ * (zero Admin accounts exist, env credentials are unset, and OUTBROKER_ADMIN_SETUP_SECRET is enabled).
  */
 export function AdminSetupPage() {
   const { claimInitialAdmin } = useAdminAuth();
@@ -15,6 +14,7 @@ export function AdminSetupPage() {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [setupSecret, setSetupSecret] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +52,7 @@ export function AdminSetupPage() {
         email: email.trim(),
         phone: phone.trim(),
         password,
+        setupSecret: setupSecret.trim() || undefined,
       });
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -75,13 +76,13 @@ export function AdminSetupPage() {
           </div>
           <div>
             <span className="inline-block rounded-full bg-[#FFEBEE] px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-[#D32F2F]">
-              One-Time First-Run Setup
+              Secret-Protected One-Time Setup
             </span>
             <h1 className="mt-1 text-xl font-bold text-[#18181B]">
               Create Initial OUTBROKER Administrator
             </h1>
             <p className="mt-1 text-sm text-[#52525B]">
-              No administrator account is configured yet. Create the primary Admin account below — this setup route locks permanently once claimed.
+              Provide the deployment setup secret to claim the sole Administrator account. This route locks permanently once claimed.
             </p>
           </div>
         </div>
@@ -89,8 +90,8 @@ export function AdminSetupPage() {
         <div className="mb-5 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
           <span>
-            Alternatively, configure <code className="font-mono font-semibold">OUTBROKER_ADMIN_EMAIL</code> and{' '}
-            <code className="font-mono font-semibold">OUTBROKER_ADMIN_PASSWORD</code> in your Spring Boot server environment variables.
+            Recommended for production: set <code className="font-mono font-semibold">OUTBROKER_ADMIN_EMAIL</code> and{' '}
+            <code className="font-mono font-semibold">OUTBROKER_ADMIN_PASSWORD</code> in Railway variables and leave setup disabled.
           </span>
         </div>
 
@@ -105,6 +106,17 @@ export function AdminSetupPage() {
         )}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <PasswordInput
+            id="setup-secret"
+            label="Deployment Setup Secret (X-Admin-Setup-Secret)"
+            value={setupSecret}
+            onChange={setSetupSecret}
+            placeholder="Enter server-configured setup secret"
+            autoComplete="off"
+            disabled={isSubmitting}
+            toggleTestId="setup-secret-toggle"
+          />
+
           <div className="space-y-1.5">
             <label htmlFor="setup-name" className="block text-sm font-medium text-[#18181B]">
               Full Name
@@ -130,7 +142,7 @@ export function AdminSetupPage() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@outbroker.in"
+                placeholder="admin@yourdomain.com"
                 disabled={isSubmitting}
                 className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#D32F2F] focus:outline-none focus:ring-2 focus:ring-[#D32F2F]/15"
               />

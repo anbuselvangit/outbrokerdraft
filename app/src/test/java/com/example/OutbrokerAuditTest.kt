@@ -257,7 +257,7 @@ class OutbrokerAuditTest {
     }
 
     @Test
-    fun test08_draftAndPendingPropertiesStayHiddenUntilAdminApproves() = runBlocking {
+    fun test08_draftAndPendingPropertiesStayHiddenAndClientCannotSelfApprove() = runBlocking {
         val owner = ownerUser()
         val admin = adminUser()
 
@@ -270,43 +270,47 @@ class OutbrokerAuditTest {
         assertEquals(PropertyStatus.PENDING_APPROVAL, db.propertyDao().getPropertyById(propId)!!.statusEnum)
         assertFalse(db.propertyDao().observeAllApprovedProperties().first().any { it.id == propId })
 
-        repo.adminDecideProperty(admin, propId, PropertyStatus.APPROVED, "Verified live GPS and owner details.").getOrThrow()
-        val live = db.propertyDao().getPropertyById(propId)!!
-        assertEquals(PropertyStatus.APPROVED, live.statusEnum)
-        assertTrue(db.propertyDao().observeAllApprovedProperties().first().any { it.id == propId })
+        // C2: Local Android client must NEVER be able to approve a property (even with a spoofed Admin entity)
+        val localApprove = repo.adminDecideProperty(admin, propId, PropertyStatus.APPROVED, "Local bypass attempt")
+        assertTrue(localApprove.isFailure)
+        assertTrue(localApprove.exceptionOrNull() is SecurityException)
+        assertEquals(PropertyStatus.PENDING_APPROVAL, db.propertyDao().getPropertyById(propId)!!.statusEnum)
+        assertFalse(db.propertyDao().observeAllApprovedProperties().first().any { it.id == propId })
     }
 
     @Test
-    fun test09_adminRejectRequiresReasonAndNonAdminIsBlocked() = runBlocking {
+    fun test09_clientSideApprovalRejectionAndChangesAreBlockedByServerAuthority() = runBlocking {
         val owner = ownerUser()
         val tenant = tenantUser()
         val admin = adminUser()
         val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), emptyList(), emptyList()).getOrThrow()
 
-        // Non-admin cannot approve
         val nonAdminResult = repo.adminDecideProperty(tenant, propId, PropertyStatus.APPROVED, "Sneaky approve")
         assertTrue(nonAdminResult.isFailure)
         assertTrue(nonAdminResult.exceptionOrNull() is SecurityException)
 
-        // Blank rejection reason fails
-        val blankReject = repo.adminDecideProperty(admin, propId, PropertyStatus.REJECTED, "")
-        assertTrue(blankReject.isFailure)
+        val localReject = repo.adminDecideProperty(admin, propId, PropertyStatus.REJECTED, "Local reject attempt")
+        assertTrue(localReject.isFailure)
+        assertTrue(localReject.exceptionOrNull() is SecurityException)
 
-        // Proper rejection succeeds & stays hidden
-        val validReject = repo.adminDecideProperty(admin, propId, PropertyStatus.REJECTED, "GPS verification photo missing.")
-        assertTrue(validReject.isSuccess)
-        val rejected = db.propertyDao().getPropertyById(propId)!!
-        assertEquals(PropertyStatus.REJECTED, rejected.statusEnum)
-        assertEquals("GPS verification photo missing.", rejected.rejectionReason)
+        val localChanges = repo.adminDecideProperty(admin, propId, PropertyStatus.CHANGES_REQUESTED, "Local change request")
+        assertTrue(localChanges.isFailure)
+        assertTrue(localChanges.exceptionOrNull() is SecurityException)
+
+        // Property must remain strictly PENDING_APPROVAL until Spring Boot Admin Web approves it
+        val unchanged = db.propertyDao().getPropertyById(propId)!!
+        assertEquals(PropertyStatus.PENDING_APPROVAL, unchanged.statusEnum)
         assertFalse(db.propertyDao().observeAllApprovedProperties().first().any { it.id == propId })
     }
 
     @Test
     fun test10_criticalEditTriggersReapprovalAndLogsLocationHistory() = runBlocking {
         val owner = ownerUser()
-        val admin = adminUser()
         val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), emptyList(), emptyList()).getOrThrow()
-        repo.adminDecideProperty(admin, propId, PropertyStatus.APPROVED, "Approved").getOrThrow()
+
+        // Simulate a backend-synced APPROVED listing in local cache
+        val submitted = db.propertyDao().getPropertyById(propId)!!
+        db.propertyDao().updateProperty(submitted.copy(status = PropertyStatus.APPROVED.name, verifiedBadge = true))
 
         val approved = db.propertyDao().getPropertyById(propId)!!
         val edited = approved.copy(priceAmount = 55000L, latitude = 12.975000)
@@ -322,7 +326,7 @@ class OutbrokerAuditTest {
     }
 
     @Test
-    fun test11_privateDocumentValidationAccessControlAndAdminVerification() = runBlocking {
+    fun test11_privateDocumentValidationAccessControlAndServerOnlyVerification() = runBlocking {
         val owner = ownerUser()
         val tenant = tenantUser()
         val admin = adminUser()
@@ -344,13 +348,14 @@ class OutbrokerAuditTest {
         assertTrue(tenantAccess.isFailure)
         assertTrue(tenantAccess.exceptionOrNull() is SecurityException)
 
-        // Owner & Admin allowed
+        // Owner allowed to read their own uploaded document metadata
         assertEquals(1, repo.getPrivateDocumentsAuthorized(owner, propId).getOrThrow().size)
-        assertEquals(1, repo.getPrivateDocumentsAuthorized(admin, propId).getOrThrow().size)
 
-        // Admin approves document
-        repo.adminVerifyDocument(admin, docId, DocumentVerificationStatus.APPROVED, "Verified deed matches owner name.").getOrThrow()
-        assertEquals(DocumentVerificationStatus.APPROVED, db.verificationDao().getDocumentById(docId)!!.statusEnum)
+        // C2: Android client cannot locally mark a document verified — backend Admin Web Dashboard only
+        val localDocVerify = repo.adminVerifyDocument(admin, docId, DocumentVerificationStatus.APPROVED, "Local bypass")
+        assertTrue(localDocVerify.isFailure)
+        assertTrue(localDocVerify.exceptionOrNull() is SecurityException)
+        assertEquals(DocumentVerificationStatus.PENDING, db.verificationDao().getDocumentById(docId)!!.statusEnum)
     }
 
     @Test
@@ -374,8 +379,9 @@ class OutbrokerAuditTest {
         assertTrue(repo.login("priya.audit@outbroker.in", "SecurePass1").isFailure)
         assertTrue(repo.login("priya.audit@outbroker.in", "NewStrongPass2").isSuccess)
 
-        // Admin suspension blocks login
-        repo.adminToggleUserStatus(admin, user.id, "Policy violation test").getOrThrow()
+        // Local client cannot toggle user suspension; backend sync enforces SUSPENDED status
+        assertTrue(repo.adminToggleUserStatus(admin, user.id, "Local bypass").isFailure)
+        db.userDao().updateUserStatus(user.id, "SUSPENDED")
         assertTrue(repo.login("priya.audit@outbroker.in", "NewStrongPass2").isFailure)
     }
 }

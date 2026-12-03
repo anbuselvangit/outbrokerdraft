@@ -1,9 +1,15 @@
 package com.outbroker.common;
 
+import jakarta.persistence.OptimisticLockException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authorization.AuthorizationDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -27,6 +33,21 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.validationError("Validation failed for request payload.", fieldErrors));
     }
 
+    @ExceptionHandler({AccessDeniedException.class, AuthorizationDeniedException.class})
+    public ResponseEntity<ApiResponse<Void>> handleSecurityAccessDenied(Exception ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ApiResponse.error("Access denied: Administrator authorization is required."));
+    }
+
+    @ExceptionHandler({AuthenticationException.class, ApiExceptions.UnauthorizedException.class})
+    public ResponseEntity<ApiResponse<Void>> handleUnauthorized(Exception ex) {
+        String message = ex instanceof ApiExceptions.UnauthorizedException
+                ? ex.getMessage()
+                : "Authentication is required to access this resource.";
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(ApiResponse.error(message));
+    }
+
     @ExceptionHandler(ApiExceptions.BadRequestException.class)
     public ResponseEntity<ApiResponse<Void>> handleBadRequest(ApiExceptions.BadRequestException ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
@@ -39,15 +60,34 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(ex.getMessage()));
     }
 
-    @ExceptionHandler(ApiExceptions.ConflictException.class)
-    public ResponseEntity<ApiResponse<Void>> handleConflict(ApiExceptions.ConflictException ex) {
+    @ExceptionHandler({
+            ApiExceptions.ConflictException.class,
+            ObjectOptimisticLockingFailureException.class,
+            OptimisticLockException.class
+    })
+    public ResponseEntity<ApiResponse<Void>> handleConflict(Exception ex) {
+        String message = ex instanceof ApiExceptions.ConflictException
+                ? ex.getMessage()
+                : "This record was updated by another request. Please refresh and try again.";
         return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(ApiResponse.error(ex.getMessage()));
+                .body(ApiResponse.error(message));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDataIntegrity(DataIntegrityViolationException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiResponse.error("Operation violates a database uniqueness or integrity constraint."));
     }
 
     @ExceptionHandler(ApiExceptions.ForbiddenOperationException.class)
     public ResponseEntity<ApiResponse<Void>> handleForbidden(ApiExceptions.ForbiddenOperationException ex) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ApiResponse.error(ex.getMessage()));
+    }
+
+    @ExceptionHandler(ApiExceptions.TooManyRequestsException.class)
+    public ResponseEntity<ApiResponse<Void>> handleRateLimited(ApiExceptions.TooManyRequestsException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .body(ApiResponse.error(ex.getMessage()));
     }
 

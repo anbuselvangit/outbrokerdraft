@@ -1,40 +1,158 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowRight,
+  Building2,
   CheckCircle2,
+  Clock,
+  Eye,
+  FileWarning,
   KeyRound,
+  MessageSquareWarning,
   RefreshCw,
+  SearchCheck,
   Server,
   ShieldCheck,
   UserCheck,
+  XCircle,
 } from 'lucide-react';
-import { ADMIN_NAV_ITEMS } from '../config/navigation';
+import { DocumentStatusBadge, PropertyStatusBadge } from '../components/StatusBadges';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { adminApprovalApi } from '../services/adminApprovalApi';
 import { getApiBaseUrl } from '../services/apiClient';
-import type { AdminSectionId } from '../types/admin';
+import type {
+  AdminDashboardSummary,
+  AdminSectionId,
+  ApprovalStatusFilter,
+} from '../types/admin';
+import {
+  formatAdminDate,
+  formatAdminTime,
+  formatWaitingDuration,
+} from '../utils/dateFormat';
 
 interface AdminDashboardOverviewProps {
   onNavigate: (section: AdminSectionId) => void;
+  onOpenQueueWithFilter: (status: ApprovalStatusFilter, documentStatus?: string) => void;
+  onReviewProperty: (propertyId: number) => void;
+  refreshSignal: number;
 }
 
-export function AdminDashboardOverview({ onNavigate }: AdminDashboardOverviewProps) {
-  const { admin, backendHealth, refreshProfile, recheckBackend } = useAdminAuth();
+export function AdminDashboardOverview({
+  onNavigate,
+  onOpenQueueWithFilter,
+  onReviewProperty,
+  refreshSignal,
+}: AdminDashboardOverviewProps) {
+  const { admin, accessToken, backendHealth, refreshProfile, recheckBackend } = useAdminAuth();
+  const [summary, setSummary] = useState<AdminDashboardSummary | null>(null);
+  const [isLoadingSummary, setIsLoadingSummary] = useState(true);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const loadSummary = useCallback(async () => {
+    if (!accessToken) return;
+    setIsLoadingSummary(true);
+    setSummaryError(null);
+    try {
+      const data = await adminApprovalApi.getDashboardSummary(accessToken);
+      setSummary(data);
+    } catch (err) {
+      setSummaryError(
+        err instanceof Error ? err.message : 'Unable to load dashboard statistics from backend.'
+      );
+    } finally {
+      setIsLoadingSummary(false);
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    void loadSummary();
+  }, [loadSummary, refreshSignal]);
 
   const handleVerifySession = async () => {
     setIsRefreshing(true);
     setStatusNotice(null);
     setStatusError(null);
     try {
-      const [profile] = await Promise.all([refreshProfile(), recheckBackend()]);
-      setStatusNotice(`Session verified with Spring Boot for ${profile.email} (ROLE_${profile.role}).`);
+      const [profile] = await Promise.all([refreshProfile(), recheckBackend(), loadSummary()]);
+      setStatusNotice(
+        `Session verified with Spring Boot for ${profile.email} (ROLE_${profile.role}).`
+      );
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : 'Unable to verify active session.');
     } finally {
       setIsRefreshing(false);
     }
   };
+
+  const kpiCards: Array<{
+    id: string;
+    label: string;
+    value: number | null;
+    icon: typeof Building2;
+    accent: string;
+    onClick: () => void;
+  }> = [
+    {
+      id: 'kpi-total-properties',
+      label: 'Total Properties',
+      value: summary?.totalProperties ?? null,
+      icon: Building2,
+      accent: 'text-[#18181B] bg-[#F4F4F5]',
+      onClick: () => onOpenQueueWithFilter('ALL'),
+    },
+    {
+      id: 'kpi-pending-approval',
+      label: 'Pending Approval',
+      value: summary?.pendingApproval ?? null,
+      icon: Clock,
+      accent: 'text-amber-700 bg-amber-50',
+      onClick: () => onOpenQueueWithFilter('PENDING_APPROVAL'),
+    },
+    {
+      id: 'kpi-under-review',
+      label: 'Under Review',
+      value: summary?.underReview ?? null,
+      icon: SearchCheck,
+      accent: 'text-blue-700 bg-blue-50',
+      onClick: () => onOpenQueueWithFilter('UNDER_REVIEW'),
+    },
+    {
+      id: 'kpi-approved-properties',
+      label: 'Approved Properties',
+      value: summary?.approvedProperties ?? null,
+      icon: CheckCircle2,
+      accent: 'text-emerald-700 bg-emerald-50',
+      onClick: () => onOpenQueueWithFilter('APPROVED'),
+    },
+    {
+      id: 'kpi-rejected-properties',
+      label: 'Rejected Properties',
+      value: summary?.rejectedProperties ?? null,
+      icon: XCircle,
+      accent: 'text-[#D32F2F] bg-[#FFEBEE]',
+      onClick: () => onOpenQueueWithFilter('REJECTED'),
+    },
+    {
+      id: 'kpi-changes-requested',
+      label: 'Changes Requested',
+      value: summary?.changesRequested ?? null,
+      icon: MessageSquareWarning,
+      accent: 'text-orange-700 bg-orange-50',
+      onClick: () => onOpenQueueWithFilter('CHANGES_REQUESTED'),
+    },
+    {
+      id: 'kpi-docs-pending',
+      label: 'Documents Pending Verification',
+      value: summary?.documentsPendingVerification ?? null,
+      icon: FileWarning,
+      accent: 'text-[#D32F2F] bg-[#FFEBEE]',
+      onClick: () => onOpenQueueWithFilter('ALL', 'PENDING_VERIFICATION'),
+    },
+  ];
 
   return (
     <div className="space-y-6">
@@ -44,25 +162,36 @@ export function AdminDashboardOverview({ onNavigate }: AdminDashboardOverviewPro
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFEBEE] px-3 py-1 text-xs font-bold uppercase tracking-wide text-[#D32F2F]">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              Module 1 Verified • Admin Session Active
+              Admin Session Active • Backend Enforced
             </span>
             <h2 className="mt-2 text-2xl font-bold text-[#18181B]">
               Welcome, {admin?.fullName}
             </h2>
             <p className="mt-1 text-sm text-[#52525B]">
-              Authenticated exclusively on the standalone OUTBROKER Admin Web Dashboard via separated Spring Security <code className="font-mono text-xs font-semibold text-[#18181B]">ADMIN_WEB</code> JWT tokens.
+              Live property approval counts and verification queue synced directly from PostgreSQL through Spring Security <code className="font-mono text-xs font-semibold text-[#18181B]">ADMIN_WEB</code> JWTs.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleVerifySession}
-            disabled={isRefreshing}
-            data-testid="verify-session-button"
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#D32F2F] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#B71C1C] disabled:opacity-60"
-          >
-            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-            {isRefreshing ? 'Verifying...' : 'Verify Session & API'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onOpenQueueWithFilter('PENDING_APPROVAL')}
+              data-testid="open-approval-queue-cta"
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#D32F2F] bg-white px-4 py-2.5 text-sm font-semibold text-[#D32F2F] transition hover:bg-[#FFEBEE]"
+            >
+              Open Approval Queue
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={handleVerifySession}
+              disabled={isRefreshing}
+              data-testid="verify-session-button"
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#D32F2F] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#B71C1C] disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+              {isRefreshing ? 'Verifying...' : 'Verify Session & API'}
+            </button>
+          </div>
         </div>
 
         {statusNotice && (
@@ -82,6 +211,178 @@ export function AdminDashboardOverview({ onNavigate }: AdminDashboardOverviewPro
             {statusError}
           </div>
         )}
+      </section>
+
+      {/* 7 Live Clickable Summary KPI Cards */}
+      <section aria-label="Property approval summary statistics">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-sm font-bold uppercase tracking-wider text-[#52525B]">
+            Live Property &amp; Verification Metrics
+          </h3>
+          {summaryError && (
+            <button
+              type="button"
+              onClick={() => void loadSummary()}
+              className="text-xs font-semibold text-[#D32F2F] hover:underline"
+            >
+              Retry Load
+            </button>
+          )}
+        </div>
+
+        {summaryError && (
+          <div
+            role="alert"
+            className="mb-4 flex items-center gap-2.5 rounded-xl border border-red-200 bg-[#FFEBEE] px-4 py-3 text-sm text-[#B71C1C]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#D32F2F]" aria-hidden="true" />
+            <span>{summaryError}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          {kpiCards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                data-testid={card.id}
+                onClick={card.onClick}
+                className="group flex flex-col justify-between rounded-xl border border-[#E4E4E7] bg-white p-4 text-left transition hover:border-[#D32F2F] hover:shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D32F2F]"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="text-xs font-semibold text-[#52525B] group-hover:text-[#18181B]">
+                    {card.label}
+                  </span>
+                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${card.accent}`}>
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                </div>
+                <div className="mt-3 flex items-baseline justify-between">
+                  {isLoadingSummary ? (
+                    <span className="h-8 w-14 animate-pulse rounded bg-[#F4F4F5]" />
+                  ) : (
+                    <span className="text-3xl font-extrabold tabular-nums text-[#18181B]">
+                      {card.value ?? '—'}
+                    </span>
+                  )}
+                  <span className="text-xs font-semibold text-[#D32F2F] opacity-80 group-hover:opacity-100">
+                    View →
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Pending Approval Preview Table */}
+      <section className="rounded-2xl border border-[#E4E4E7] bg-white shadow-xs">
+        <div className="flex flex-col gap-3 border-b border-[#E4E4E7] p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-base font-bold text-[#18181B]">
+              Properties Awaiting Approval (Oldest First)
+            </h3>
+            <p className="text-xs text-[#52525B]">
+              Submissions awaiting mandatory server-side verification before appearing in Android search.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenQueueWithFilter('PENDING_APPROVAL')}
+            data-testid="view-full-queue-link"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-[#F8F9FA] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#D32F2F] hover:text-[#D32F2F]"
+          >
+            View Full Approval Queue
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[780px] border-collapse text-left text-sm" data-testid="overview-pending-table">
+            <thead>
+              <tr className="border-b border-[#E4E4E7] bg-[#F8F9FA] text-xs font-semibold uppercase tracking-wider text-[#52525B]">
+                <th className="px-4 py-3">Property ID</th>
+                <th className="px-4 py-3">Property Title</th>
+                <th className="px-4 py-3">Submitted By</th>
+                <th className="px-4 py-3">Location</th>
+                <th className="px-4 py-3">Submitted</th>
+                <th className="px-4 py-3">Waiting</th>
+                <th className="px-4 py-3">Documents</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E4E4E7]">
+              {isLoadingSummary ? (
+                Array.from({ length: 3 }).map((_, idx) => (
+                  <tr key={idx}>
+                    <td colSpan={9} className="px-4 py-3.5">
+                      <div className="h-5 w-full animate-pulse rounded bg-[#F4F4F5]" />
+                    </td>
+                  </tr>
+                ))
+              ) : summary && summary.recentPending.length > 0 ? (
+                summary.recentPending.map((item) => (
+                  <tr key={item.propertyId} className="hover:bg-[#F8F9FA]">
+                    <td className="px-4 py-3 font-mono text-xs font-bold text-[#18181B]">
+                      PROP-{item.propertyId}
+                    </td>
+                    <td className="px-4 py-3 font-semibold text-[#18181B]">
+                      <div className="max-w-[220px] truncate">{item.title}</div>
+                      <div className="text-xs font-normal text-[#52525B]">{item.propertyType}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-[#18181B]">{item.submittedByName}</div>
+                      <div className="text-xs text-[#52525B]">
+                        UID-{item.submitterId} • {item.submitterRole}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-[#3F3F46]">
+                      {item.locality}, {item.city}
+                    </td>
+                    <td className="px-4 py-3 text-xs tabular-nums text-[#3F3F46]">
+                      <div className="font-medium text-[#18181B]">{formatAdminDate(item.submittedAt)}</div>
+                      <div className="text-[#52525B]">{formatAdminTime(item.submittedAt)}</div>
+                    </td>
+                    <td className="px-4 py-3 text-xs font-semibold tabular-nums text-amber-800">
+                      {formatWaitingDuration(item.submittedAt)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-col gap-1">
+                        <span className="text-xs font-medium text-[#18181B]">
+                          {item.verifiedDocumentCount}/{item.documentCount} verified
+                        </span>
+                        <DocumentStatusBadge status={item.documentSummaryStatus} />
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <PropertyStatusBadge status={item.status} />
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onReviewProperty(item.propertyId)}
+                        data-testid={`overview-review-btn-${item.propertyId}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#D32F2F] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#B71C1C]"
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        Review
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={9} className="px-4 py-8 text-center text-sm text-[#52525B]">
+                    No properties are currently awaiting approval. New Android submissions will appear here automatically.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       {/* Verified Session & Security Posture Cards */}
@@ -110,12 +411,12 @@ export function AdminDashboardOverview({ onNavigate }: AdminDashboardOverviewPro
         <div className="rounded-xl border border-[#E4E4E7] bg-white p-5">
           <div className="flex items-center gap-2.5 text-[#D32F2F]">
             <KeyRound className="h-5 w-5" />
-            <h3 className="text-sm font-bold uppercase tracking-wide">Session Security</h3>
+            <h3 className="text-sm font-bold uppercase tracking-wide">Security Safeguards</h3>
           </div>
           <ul className="mt-3 space-y-1.5 text-xs text-[#52525B]">
-            <li>• Access token stored in React memory only (zero localStorage).</li>
-            <li>• Customer Android app cannot invoke /api/v1/admin/** routes.</li>
-            <li>• Login &amp; logout events recorded in admin_activity_logs.</li>
+            <li>• Single-admin lock + disabled public setup (C1).</li>
+            <li>• Cloudflare Access RS256 gateway filter on /api/v1/admin/**.</li>
+            <li>• Server-side property approval + optimistic locking (C2).</li>
           </ul>
         </div>
 
@@ -136,44 +437,20 @@ export function AdminDashboardOverview({ onNavigate }: AdminDashboardOverviewPro
               </dd>
             </div>
             <div className="flex justify-between gap-2">
-              <dt className="text-[#52525B]">Health</dt>
+              <dt className="text-[#52525B]">Users / Health</dt>
               <dd className="font-semibold text-emerald-700">
+                {summary ? `${summary.totalUsers} users • ` : ''}
                 {backendHealth?.status ?? 'CONNECTED'}
               </dd>
             </div>
           </dl>
-        </div>
-      </section>
-
-      {/* Module-by-Module Delivery Board */}
-      <section className="rounded-2xl border border-[#E4E4E7] bg-white p-6">
-        <div className="mb-4">
-          <h3 className="text-base font-bold text-[#18181B]">
-            Admin Console Modules (All 11 Authenticated Workspaces)
-          </h3>
-          <p className="text-sm text-[#52525B]">
-            Each section connects directly to the shared Spring Boot REST API and PostgreSQL database as modules are verified step by step.
-          </p>
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {ADMIN_NAV_ITEMS.filter((item) => item.id !== 'dashboard').map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onNavigate(item.id)}
-              className="group rounded-xl border border-[#E4E4E7] bg-[#F8F9FA] p-4 text-left transition hover:border-[#D32F2F] hover:bg-white"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-[#18181B] group-hover:text-[#D32F2F]">
-                  {item.label}
-                </span>
-                <span className="rounded-full bg-white border border-[#E4E4E7] px-2 py-0.5 text-[10px] font-bold text-[#52525B]">
-                  Module {item.moduleNumber}
-                </span>
-              </div>
-              <p className="mt-1.5 line-clamp-2 text-xs text-[#52525B]">{item.summary}</p>
-            </button>
-          ))}
+          <button
+            type="button"
+            onClick={() => onNavigate('activity_logs')}
+            className="mt-3 text-xs font-semibold text-[#D32F2F] hover:underline"
+          >
+            View Audit Console →
+          </button>
         </div>
       </section>
     </div>

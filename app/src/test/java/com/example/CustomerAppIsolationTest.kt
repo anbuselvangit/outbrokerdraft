@@ -129,4 +129,29 @@ class CustomerAppIsolationTest {
         val tenantLogin = repo.login("tenant@outbroker.in", "Outbroker@123")
         assertTrue("Tenant login must succeed on customer Android app", tenantLogin.isSuccess)
     }
+
+    @Test
+    fun springApiContract_excludesAllAdminEndpoints_enforcingC2Isolation() {
+        val paths = com.example.data.remote.OutbrokerSpringApi::class.java.declaredMethods.flatMap { method ->
+            listOfNotNull(
+                method.getAnnotation(retrofit2.http.GET::class.java)?.value,
+                method.getAnnotation(retrofit2.http.POST::class.java)?.value,
+                method.getAnnotation(retrofit2.http.PUT::class.java)?.value,
+                method.getAnnotation(retrofit2.http.PATCH::class.java)?.value,
+                method.getAnnotation(retrofit2.http.DELETE::class.java)?.value
+            )
+        }.map { it.lowercase() }
+
+        assertTrue("Expected customer Retrofit endpoints to be declared", paths.isNotEmpty())
+        assertTrue(
+            "Customer Retrofit interface must not expose any admin or approval-mutation endpoints: $paths",
+            paths.none {
+                it.startsWith("admin/") ||
+                    it.contains("/admin/") ||
+                    it.endsWith("/approve") ||
+                    it.endsWith("/reject") ||
+                    it.endsWith("/request-changes")
+            }
+        )
+    }
 }

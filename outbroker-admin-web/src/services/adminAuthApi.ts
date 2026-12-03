@@ -28,9 +28,11 @@ export const adminAuthApi = {
   },
 
   async claimInitialAdmin(payload: InitialAdminSetupPayload): Promise<AdminSessionResponse> {
+    const { setupSecret, ...body } = payload;
     const envelope = await apiRequest<AdminSessionResponse>('/admin/auth/setup', {
       method: 'POST',
-      body: payload,
+      body,
+      headers: setupSecret ? { 'X-Admin-Setup-Secret': setupSecret } : undefined,
     });
     if (!envelope.data) {
       throw new Error('Admin setup did not return a session.');

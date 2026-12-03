@@ -1,0 +1,82 @@
+package com.outbroker.controller;
+
+import com.outbroker.common.ApiResponse;
+import com.outbroker.dto.PropertyDtos;
+import com.outbroker.service.CustomerPropertyService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/v1")
+public class CustomerPropertyController {
+
+    private final CustomerPropertyService customerPropertyService;
+
+    public CustomerPropertyController(CustomerPropertyService customerPropertyService) {
+        this.customerPropertyService = customerPropertyService;
+    }
+
+    @PostMapping("/properties")
+    public ResponseEntity<ApiResponse<PropertyDtos.PropertySummaryDto>> submitProperty(
+            @Valid @RequestBody PropertyDtos.CreatePropertyRequest request,
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        PropertyDtos.PropertySummaryDto created = customerPropertyService.submitProperty(userId, request);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Property submitted and queued for mandatory Admin approval.", created));
+    }
+
+    @PutMapping("/properties/{propertyId}")
+    public ResponseEntity<ApiResponse<PropertyDtos.PropertySummaryDto>> updateProperty(
+            @PathVariable Long propertyId,
+            @Valid @RequestBody PropertyDtos.CreatePropertyRequest request,
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        PropertyDtos.PropertySummaryDto updated = customerPropertyService.updateProperty(userId, propertyId, request);
+        return ResponseEntity.ok(ApiResponse.ok("Property updated.", updated));
+    }
+
+    @GetMapping("/properties/mine")
+    public ResponseEntity<ApiResponse<List<PropertyDtos.PropertySummaryDto>>> getMyProperties(
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Owner listings retrieved",
+                customerPropertyService.getOwnerProperties(userId)
+        ));
+    }
+
+    @GetMapping("/search/properties")
+    public ResponseEntity<ApiResponse<PropertyDtos.PagedResponse<PropertyDtos.PropertySummaryDto>>> searchApproved(
+            @RequestParam(required = false) String purpose,
+            @RequestParam(required = false) String city,
+            @RequestParam(required = false) String locality,
+            @RequestParam(required = false) Integer bhk,
+            @RequestParam(required = false) Long minPrice,
+            @RequestParam(required = false) Long maxPrice,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Approved listings retrieved",
+                customerPropertyService.searchApprovedProperties(
+                        purpose, city, locality, bhk, minPrice, maxPrice, page, size
+                )
+        ));
+    }
+}

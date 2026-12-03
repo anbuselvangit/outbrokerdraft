@@ -5,91 +5,85 @@ import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
-import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
 /**
- * Production Retrofit REST Contract mirroring the OUTBROKER Java Spring Boot + PostgreSQL/PostGIS backend.
- * Designed so the Android client can switch seamlessly from local Room persistence to a Railway-deployed Spring Boot API.
+ * Production Retrofit REST Contract for the OUTBROKER Customer Android App
+ * targeting the Java Spring Boot + PostgreSQL backend (/api/v1/).
+ *
+ * Security isolation (C2): Zero Admin approval or moderation endpoints exist in the
+ * customer mobile client. All property approval, rejection, change-request, and document
+ * verification mutations are exclusively served to the Admin Web Dashboard via ADMIN_WEB JWTs.
  */
 interface OutbrokerSpringApi {
     @GET("health")
     suspend fun checkHealth(): Response<ApiEnvelopeDto<HealthPayloadDto>>
 
     @POST("auth/register")
-    suspend fun register(@Body request: RegisterRequestDto): Response<AuthResponseDto>
+    suspend fun register(
+        @Body request: RegisterRequestDto
+    ): Response<ApiEnvelopeDto<AuthResponseDto>>
 
     @POST("auth/login")
-    suspend fun login(@Body request: LoginRequestDto): Response<AuthResponseDto>
+    suspend fun login(
+        @Body request: LoginRequestDto
+    ): Response<ApiEnvelopeDto<AuthResponseDto>>
 
-    @POST("auth/verify-otp")
-    suspend fun verifyOtp(@Body request: OtpVerifyRequestDto): Response<AuthResponseDto>
+    @POST("auth/refresh")
+    suspend fun refreshSession(
+        @Body request: RefreshTokenRequestDto
+    ): Response<ApiEnvelopeDto<AuthResponseDto>>
 
-    @POST("auth/reset-password")
-    suspend fun resetPassword(@Body request: ResetPasswordDto): Response<ApiEnvelopeDto<Unit>>
+    @POST("auth/logout")
+    suspend fun logout(
+        @Body request: RefreshTokenRequestDto
+    ): Response<ApiEnvelopeDto<Unit>>
 
     @GET("search/properties")
     suspend fun searchApprovedProperties(
-        @Query("purpose") purpose: String,
+        @Query("purpose") purpose: String? = null,
         @Query("city") city: String? = null,
         @Query("locality") locality: String? = null,
+        @Query("propertyType") propertyType: String? = null,
         @Query("bhk") bhk: Int? = null,
         @Query("minPrice") minPrice: Long? = null,
         @Query("maxPrice") maxPrice: Long? = null,
-        @Query("lat") latitude: Double? = null,
-        @Query("lng") longitude: Double? = null,
-        @Query("radiusKm") radiusKm: Double? = null,
         @Query("page") page: Int = 0,
         @Query("size") size: Int = 20
-    ): Response<PagedPropertiesDto>
+    ): Response<ApiEnvelopeDto<PagedPropertiesDto>>
 
     @POST("properties")
     suspend fun submitProperty(
         @Header("Authorization") bearerToken: String,
         @Body request: PropertySubmitDto
-    ): Response<PropertySummaryDto>
+    ): Response<ApiEnvelopeDto<PropertySummaryDto>>
 
     @PUT("properties/{id}")
     suspend fun editProperty(
         @Header("Authorization") bearerToken: String,
         @Path("id") propertyId: Long,
         @Body request: PropertySubmitDto
-    ): Response<PropertySummaryDto>
+    ): Response<ApiEnvelopeDto<PropertySummaryDto>>
+
+    @GET("properties/mine")
+    suspend fun getMyProperties(
+        @Header("Authorization") bearerToken: String
+    ): Response<ApiEnvelopeDto<List<PropertySummaryDto>>>
+
+    @GET("properties/{id}")
+    suspend fun getProperty(
+        @Header("Authorization") bearerToken: String?,
+        @Path("id") propertyId: Long
+    ): Response<ApiEnvelopeDto<PropertySummaryDto>>
 
     @DELETE("properties/{id}")
     suspend fun deleteProperty(
         @Header("Authorization") bearerToken: String,
         @Path("id") propertyId: Long
-    ): Response<Unit>
-
-    @GET("admin/properties/pending")
-    suspend fun getPendingApprovalQueue(
-        @Header("Authorization") bearerToken: String
-    ): Response<List<PropertySummaryDto>>
-
-    @PATCH("admin/properties/{id}/approve")
-    suspend fun approveProperty(
-        @Header("Authorization") bearerToken: String,
-        @Path("id") propertyId: Long,
-        @Body body: AdminDecisionDto
-    ): Response<PropertySummaryDto>
-
-    @PATCH("admin/properties/{id}/reject")
-    suspend fun rejectProperty(
-        @Header("Authorization") bearerToken: String,
-        @Path("id") propertyId: Long,
-        @Body body: AdminDecisionDto
-    ): Response<PropertySummaryDto>
-
-    @PATCH("admin/properties/{id}/request-changes")
-    suspend fun requestPropertyChanges(
-        @Header("Authorization") bearerToken: String,
-        @Path("id") propertyId: Long,
-        @Body body: AdminDecisionDto
-    ): Response<PropertySummaryDto>
+    ): Response<ApiEnvelopeDto<Unit>>
 
     @POST("properties/{id}/verify-photo-gps")
     suspend fun verifyPhotoGps(
@@ -97,13 +91,6 @@ interface OutbrokerSpringApi {
         @Path("id") propertyId: Long,
         @Body body: VerifyPhotoGpsDto
     ): Response<ApiEnvelopeDto<GpsValidationResponseDto>>
-
-    @PATCH("admin/documents/{documentId}/verify")
-    suspend fun adminVerifyDocument(
-        @Header("Authorization") bearerToken: String,
-        @Path("documentId") documentId: Long,
-        @Body body: AdminDecisionDto
-    ): Response<ApiEnvelopeDto<Unit>>
 }
 
 data class RegisterRequestDto(
@@ -111,12 +98,30 @@ data class RegisterRequestDto(
     val email: String,
     val phone: String,
     val password: String,
-    val role: String
+    val role: String,
+    val city: String = "Bengaluru"
 )
 
 data class LoginRequestDto(val email: String, val password: String)
-data class OtpVerifyRequestDto(val email: String, val otpCode: String)
-data class AuthResponseDto(val accessToken: String, val refreshToken: String, val userId: Long, val role: String)
+data class RefreshTokenRequestDto(val refreshToken: String)
+
+data class AuthUserDto(
+    val id: Long,
+    val fullName: String,
+    val email: String,
+    val phone: String,
+    val role: String,
+    val status: String,
+    val city: String
+)
+
+data class AuthResponseDto(
+    val accessToken: String,
+    val refreshToken: String,
+    val tokenType: String = "Bearer",
+    val audience: String = "CUSTOMER_APP",
+    val user: AuthUserDto? = null
+)
 
 data class PropertySubmitDto(
     val title: String,
@@ -130,28 +135,51 @@ data class PropertySubmitDto(
     val areaSqft: Int,
     val furnishing: String,
     val city: String,
+    val state: String = "",
     val locality: String,
     val address: String,
     val latitude: Double,
     val longitude: Double,
-    val amenities: List<String>
+    val amenities: List<String> = emptyList()
 )
 
 data class PropertySummaryDto(
     val id: Long,
+    val ownerId: Long = 0L,
     val title: String,
+    val description: String = "",
+    val purpose: String = "RENT",
+    val propertyType: String = "APARTMENT",
+    val priceAmount: Long = 0L,
+    val depositAmount: Long = 0L,
+    val bhk: Int = 1,
+    val bathrooms: Int = 1,
+    val areaSqft: Int = 0,
+    val furnishing: String = "UNFURNISHED",
+    val city: String = "",
+    val state: String = "",
+    val locality: String = "",
+    val address: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
     val status: String,
-    val rejectionReason: String?
+    val verifiedBadge: Boolean = false,
+    val locationVerified: Boolean = false,
+    val rejectionReason: String? = null,
+    val submittedAt: String? = null,
+    val updatedAt: String? = null,
+    val approvedAt: String? = null,
+    val submissionCount: Int = 1,
+    val version: Long = 0L
 )
 
 data class PagedPropertiesDto(
     val content: List<PropertySummaryDto>,
-    val totalElements: Long,
     val page: Int,
-    val size: Int
+    val size: Int,
+    val totalElements: Long,
+    val totalPages: Int = 1
 )
-
-data class AdminDecisionDto(val note: String)
 
 data class ApiEnvelopeDto<T>(
     val success: Boolean,
@@ -167,13 +195,7 @@ data class HealthPayloadDto(
     val serverTime: String? = null
 )
 
-data class ResetPasswordDto(val email: String, val newPassword: String)
-
 data class VerifyPhotoGpsDto(
-    val registeredLat: Double,
-    val registeredLng: Double,
-    val geofenceRadiusMeters: Double,
-    val maxAccuracyMeters: Double,
     val capturedLat: Double?,
     val capturedLng: Double?,
     val accuracyMeters: Double?,

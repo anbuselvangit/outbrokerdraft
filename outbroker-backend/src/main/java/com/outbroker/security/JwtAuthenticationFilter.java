@@ -1,6 +1,7 @@
 package com.outbroker.security;
 
 import com.outbroker.entity.User;
+import com.outbroker.repository.RefreshTokenRepository;
 import com.outbroker.repository.UserRepository;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -23,10 +25,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtTokenProvider jwtTokenProvider;
     private final UserRepository userRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
 
-    public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider, UserRepository userRepository) {
+    public JwtAuthenticationFilter(
+            JwtTokenProvider jwtTokenProvider,
+            UserRepository userRepository,
+            RefreshTokenRepository refreshTokenRepository
+    ) {
         this.jwtTokenProvider = jwtTokenProvider;
         this.userRepository = userRepository;
+        this.refreshTokenRepository = refreshTokenRepository;
     }
 
     @Override
@@ -42,15 +50,31 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 Claims claims = jwtTokenProvider.parseAndValidate(token);
                 if ("ACCESS".equals(claims.get("type", String.class))) {
                     String audience = claims.get("aud", String.class);
-                    boolean isAdminRoute = request.getRequestURI().startsWith("/api/v1/admin/");
+                    String sessionJti = claims.getId();
+                    String uri = request.getRequestURI();
+                    boolean isAdminRoute = uri != null && uri.startsWith("/api/v1/admin/");
+
                     Long userId = Long.parseLong(claims.getSubject());
                     Optional<User> optUser = userRepository.findById(userId);
                     if (optUser.isPresent() && "ACTIVE".equalsIgnoreCase(optUser.get().getStatus())) {
                         User user = optUser.get();
                         String role = user.getRole().toUpperCase();
-                        boolean audienceValid = isAdminRoute
-                                ? (JwtTokenProvider.AUDIENCE_ADMIN.equals(audience) && "ADMIN".equals(role))
-                                : (JwtTokenProvider.AUDIENCE_CUSTOMER.equals(audience) || JwtTokenProvider.AUDIENCE_ADMIN.equals(audience));
+
+                        boolean audienceValid;
+                        if (isAdminRoute) {
+                            boolean sessionActive = sessionJti != null
+                                    && !sessionJti.isBlank()
+                                    && refreshTokenRepository.existsBySessionJtiAndRevokedFalseAndExpiresAtAfter(
+                                            sessionJti, Instant.now()
+                                    );
+                            audienceValid = JwtTokenProvider.AUDIENCE_ADMIN.equals(audience)
+                                    && "ADMIN".equals(role)
+                                    && sessionActive;
+                        } else {
+                            audienceValid = JwtTokenProvider.AUDIENCE_CUSTOMER.equals(audience)
+                                    && !"ADMIN".equals(role);
+                        }
+
                         if (audienceValid) {
                             SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + role);
                             UsernamePasswordAuthenticationToken auth =

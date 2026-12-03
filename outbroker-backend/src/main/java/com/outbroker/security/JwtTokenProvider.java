@@ -5,20 +5,26 @@ import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.UUID;
 
 /**
  * Generates and verifies HMAC-SHA256 JWT access and refresh tokens.
- * Reads JWT_SECRET from environment; uses an ephemeral 256-bit SecureRandom key if unset in local dev.
+ * Fails fast in production if JWT_SECRET is missing or shorter than 32 characters.
  */
 @Component
 public class JwtTokenProvider {
+
+    public static final String AUDIENCE_CUSTOMER = "CUSTOMER_APP";
+    public static final String AUDIENCE_ADMIN = "ADMIN_WEB";
 
     private final SecretKey signingKey;
     private final long accessExpirationMs;
@@ -26,14 +32,23 @@ public class JwtTokenProvider {
 
     public JwtTokenProvider(
             @Value("${outbroker.jwt.secret:}") String configuredSecret,
-            @Value("${outbroker.jwt.access-expiration-ms:3600000}") long accessExpirationMs,
-            @Value("${outbroker.jwt.refresh-expiration-ms:2592000000}") long refreshExpirationMs
+            @Value("${outbroker.jwt.access-expiration-ms:900000}") long accessExpirationMs,
+            @Value("${outbroker.jwt.refresh-expiration-ms:2592000000}") long refreshExpirationMs,
+            Environment environment
     ) {
         this.accessExpirationMs = accessExpirationMs;
         this.refreshExpirationMs = refreshExpirationMs;
+
+        boolean isProd = environment != null && Arrays.stream(environment.getActiveProfiles())
+                .anyMatch(p -> "prod".equalsIgnoreCase(p) || "production".equalsIgnoreCase(p));
+
         byte[] keyBytes;
         if (configuredSecret != null && configuredSecret.trim().length() >= 32) {
             keyBytes = configuredSecret.trim().getBytes(StandardCharsets.UTF_8);
+        } else if (isProd) {
+            throw new IllegalStateException(
+                    "JWT_SECRET environment variable must be configured with at least 32 characters in production."
+            );
         } else {
             keyBytes = new byte[32];
             new SecureRandom().nextBytes(keyBytes);
@@ -41,13 +56,15 @@ public class JwtTokenProvider {
         this.signingKey = Keys.hmacShaKeyFor(keyBytes);
     }
 
-    public static final String AUDIENCE_CUSTOMER = "CUSTOMER_APP";
-    public static final String AUDIENCE_ADMIN = "ADMIN_WEB";
-
     public String generateAccessToken(Long userId, String email, String role, String audience) {
+        return generateAccessToken(userId, email, role, audience, UUID.randomUUID().toString());
+    }
+
+    public String generateAccessToken(Long userId, String email, String role, String audience, String sessionJti) {
         Date now = new Date();
         Date expiry = new Date(now.getTime() + accessExpirationMs);
         return Jwts.builder()
+                .id(sessionJti)
                 .subject(String.valueOf(userId))
                 .claim("email", email)
                 .claim("role", role)
@@ -60,9 +77,14 @@ public class JwtTokenProvider {
     }
 
     public String generateRefreshToken(Long userId, String audience) {
+        return generateRefreshToken(userId, audience, UUID.randomUUID().toString());
+    }
+
+    public String generateRefreshToken(Long userId, String audience, String sessionJti) {
         Date now = new Date();
         Date expiry = new Date(now.getTime() + refreshExpirationMs);
         return Jwts.builder()
+                .id(sessionJti)
                 .subject(String.valueOf(userId))
                 .claim("type", "REFRESH")
                 .claim("aud", audience)

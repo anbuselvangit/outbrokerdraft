@@ -537,39 +537,11 @@ class OutbrokerRepository(
         decision: DocumentVerificationStatus,
         note: String
     ): Result<Unit> {
-        if (admin.roleEnum != UserRole.ADMIN) {
-            return Result.failure(SecurityException("403 Forbidden: Only Administrators can verify property documents."))
-        }
-        if (decision == DocumentVerificationStatus.REJECTED && note.isBlank()) {
-            return Result.failure(IllegalArgumentException("A rejection reason is required when rejecting a document."))
-        }
-        val doc = verificationDao.getDocumentById(documentId)
-            ?: return Result.failure(IllegalArgumentException("Document not found."))
-        val finalNote = note.trim().ifBlank { "Document format, ownership name, and registry details verified." }
-
-        db.withTransaction {
-            verificationDao.updateDocumentVerification(documentId, decision.name, admin.fullName, finalNote)
-            adminDao.insertActivityLog(
-                AdminActivityLogEntity(
-                    adminId = admin.id,
-                    adminName = admin.fullName,
-                    actionType = "VERIFY_DOCUMENT_${decision.name}",
-                    targetType = "DOCUMENT",
-                    targetId = documentId,
-                    summary = "${decision.label} document '${doc.fileName}' for property #${doc.propertyId}: $finalNote"
-                )
+        return Result.failure(
+            SecurityException(
+                "403 Forbidden: Document verification is strictly enforced on the Spring Boot backend via the OUTBROKER Admin Web Dashboard."
             )
-            interactionDao.insertNotification(
-                NotificationEntity(
-                    userId = doc.uploaderId,
-                    title = "Document ${decision.label}",
-                    body = "'${doc.fileName}' (${doc.typeEnum.label}): $finalNote",
-                    type = NotificationType.DOCUMENT_VERIFICATION.name,
-                    relatedPropertyId = doc.propertyId
-                )
-            )
-        }
-        return Result.success(Unit)
+        )
     }
 
     suspend fun ownerDeactivateOrDeleteProperty(actor: UserEntity, propertyId: Long, deletePermanently: Boolean): Result<Unit> {
@@ -749,108 +721,25 @@ class OutbrokerRepository(
         return Result.success(Unit)
     }
 
-    // --- ADMIN PANEL: Mandatory Property Approval, Verification, Moderation & Audit ---
+    // --- C2 SERVER-AUTHORITY GUARD: Admin approval & moderation are disabled in the customer Android app ---
+    private fun adminClientBlocked(): Result<Unit> = Result.failure(
+        SecurityException(
+            "403 Forbidden: Property approval and moderation are strictly enforced on the Spring Boot backend via the OUTBROKER Admin Web Dashboard."
+        )
+    )
+
     suspend fun adminDecideProperty(
         admin: UserEntity,
         propertyId: Long,
         decision: PropertyStatus,
         reasonOrNote: String
-    ): Result<Unit> {
-        if (admin.roleEnum != UserRole.ADMIN) {
-            return Result.failure(SecurityException("403 Forbidden: Administrator privileges required."))
-        }
-        if ((decision == PropertyStatus.REJECTED || decision == PropertyStatus.CHANGES_REQUESTED || decision == PropertyStatus.SUSPENDED) && reasonOrNote.isBlank()) {
-            return Result.failure(IllegalArgumentException("A clear reason is mandatory for Reject, Request Changes, or Suspend."))
-        }
-        val property = propertyDao.getPropertyById(propertyId)
-            ?: return Result.failure(IllegalArgumentException("Property not found."))
+    ): Result<Unit> = adminClientBlocked()
 
-        val now = System.currentTimeMillis()
-        val effectiveNote = reasonOrNote.trim().ifBlank { "Verified GPS photos, coordinates, documents, and owner identity. Approved for publication." }
-
-        val updatedProperty = property.copy(
-            status = decision.name,
-            verifiedBadge = decision == PropertyStatus.APPROVED,
-            rejectionReason = if (decision == PropertyStatus.REJECTED || decision == PropertyStatus.CHANGES_REQUESTED || decision == PropertyStatus.SUSPENDED) effectiveNote else null,
-            reviewedByAdminId = admin.id,
-            reviewedByAdminName = admin.fullName,
-            reviewedAt = now,
-            updatedAt = now
-        )
-
-        val (notifTitle, notifType, actionType) = when (decision) {
-            PropertyStatus.APPROVED -> Triple("Property Approved & Published", NotificationType.APPROVAL.name, "APPROVE_PROPERTY")
-            PropertyStatus.REJECTED -> Triple("Property Listing Rejected", NotificationType.REJECTION.name, "REJECT_PROPERTY")
-            PropertyStatus.CHANGES_REQUESTED -> Triple("Admin Requested Listing Changes", NotificationType.CHANGES_REQUESTED.name, "REQUEST_CHANGES")
-            PropertyStatus.SUSPENDED -> Triple("Property Listing Suspended", NotificationType.REJECTION.name, "SUSPEND_PROPERTY")
-            else -> Triple("Property Status Updated", NotificationType.SYSTEM.name, "UPDATE_PROPERTY_STATUS")
-        }
-
-        db.withTransaction {
-            propertyDao.updateProperty(updatedProperty)
-            adminDao.insertApprovalHistory(
-                ApprovalHistoryEntity(
-                    propertyId = property.id,
-                    adminId = admin.id,
-                    adminName = admin.fullName,
-                    previousStatus = property.status,
-                    newStatus = decision.name,
-                    decisionNote = effectiveNote,
-                    createdAt = now
-                )
-            )
-            adminDao.insertActivityLog(
-                AdminActivityLogEntity(
-                    adminId = admin.id,
-                    adminName = admin.fullName,
-                    actionType = actionType,
-                    targetType = "PROPERTY",
-                    targetId = property.id,
-                    summary = "${decision.label}: '${property.title}' — $effectiveNote",
-                    createdAt = now
-                )
-            )
-            interactionDao.insertNotification(
-                NotificationEntity(
-                    userId = property.ownerId,
-                    title = notifTitle,
-                    body = "'${property.title}': $effectiveNote",
-                    type = notifType,
-                    relatedPropertyId = property.id,
-                    createdAt = now
-                )
-            )
-        }
-        return Result.success(Unit)
-    }
-
-    suspend fun adminToggleUserStatus(admin: UserEntity, targetUserId: Long, reason: String): Result<Unit> {
-        if (admin.roleEnum != UserRole.ADMIN) {
-            return Result.failure(SecurityException("403 Forbidden: Administrator privileges required."))
-        }
-        if (admin.id == targetUserId) {
-            return Result.failure(IllegalArgumentException("Administrators cannot suspend their own account."))
-        }
-        val target = userDao.getUserById(targetUserId)
-            ?: return Result.failure(IllegalArgumentException("User not found."))
-        val nextStatus = if (target.statusEnum == UserStatus.ACTIVE) UserStatus.SUSPENDED else UserStatus.ACTIVE
-        val summaryReason = reason.trim().ifBlank { "Account ${nextStatus.label.lowercase()} by administrator." }
-
-        db.withTransaction {
-            userDao.updateUserStatus(targetUserId, nextStatus.name)
-            adminDao.insertActivityLog(
-                AdminActivityLogEntity(
-                    adminId = admin.id,
-                    adminName = admin.fullName,
-                    actionType = if (nextStatus == UserStatus.SUSPENDED) "SUSPEND_USER" else "ACTIVATE_USER",
-                    targetType = "USER",
-                    targetId = targetUserId,
-                    summary = "${nextStatus.label} user ${target.fullName} (${target.role}) — $summaryReason"
-                )
-            )
-        }
-        return Result.success(Unit)
-    }
+    suspend fun adminToggleUserStatus(
+        admin: UserEntity,
+        targetUserId: Long,
+        reason: String
+    ): Result<Unit> = adminClientBlocked()
 
     suspend fun adminResolveReport(
         admin: UserEntity,
@@ -859,68 +748,51 @@ class OutbrokerRepository(
         resolutionStatus: ReportStatus,
         suspendListing: Boolean,
         note: String
-    ): Result<Unit> {
-        if (admin.roleEnum != UserRole.ADMIN) {
-            return Result.failure(SecurityException("403 Forbidden: Administrator privileges required."))
-        }
-        val cleanNote = note.trim().ifBlank { "Reviewed by administrator." }
-        db.withTransaction {
-            adminDao.resolveReport(reportId, resolutionStatus.name, admin.id, cleanNote)
-            if (suspendListing) {
-                val prop = propertyDao.getPropertyById(propertyId)
-                if (prop != null) {
-                    propertyDao.updateProperty(
-                        prop.copy(
-                            status = PropertyStatus.SUSPENDED.name,
-                            verifiedBadge = false,
-                            rejectionReason = "Suspended due to report: $cleanNote",
-                            updatedAt = System.currentTimeMillis()
-                        )
-                    )
-                    interactionDao.insertNotification(
-                        NotificationEntity(
-                            userId = prop.ownerId,
-                            title = "Listing Suspended Pending Review",
-                            body = "'${prop.title}' was suspended following a user report: $cleanNote",
-                            type = NotificationType.REPORT.name,
-                            relatedPropertyId = prop.id
-                        )
-                    )
-                }
+    ): Result<Unit> = adminClientBlocked()
+
+    suspend fun adminUpdateSetting(
+        admin: UserEntity,
+        key: String,
+        value: String
+    ): Result<Unit> = adminClientBlocked()
+
+    /**
+     * Submits a property to the Spring Boot backend where PostgreSQL atomically assigns
+     * status = PENDING_APPROVAL and a server-side UTC submitted_at timestamp.
+     */
+    suspend fun syncSubmitPropertyToBackend(
+        bearerToken: String,
+        request: com.example.data.remote.PropertySubmitDto,
+        baseUrl: String = com.example.BuildConfig.OUTBROKER_API_BASE_URL
+    ): Result<com.example.data.remote.PropertySummaryDto> {
+        return runCatching {
+            val api = com.example.data.remote.NetworkModule.createApi(baseUrl)
+            val response = api.submitProperty("Bearer $bearerToken", request)
+            val body = response.body()
+            if (!response.isSuccessful || body == null || !body.success || body.data == null) {
+                throw IllegalStateException(body?.message ?: "Backend property submission failed (HTTP ${response.code()}).")
             }
-            adminDao.insertActivityLog(
-                AdminActivityLogEntity(
-                    adminId = admin.id,
-                    adminName = admin.fullName,
-                    actionType = "RESOLVE_REPORT",
-                    targetType = "REPORT",
-                    targetId = reportId,
-                    summary = "Marked report #$reportId as ${resolutionStatus.label}" +
-                        if (suspendListing) " and suspended listing #$propertyId." else "."
-                )
-            )
+            body.data
         }
-        return Result.success(Unit)
     }
 
-    suspend fun adminUpdateSetting(admin: UserEntity, key: String, value: String): Result<Unit> {
-        if (admin.roleEnum != UserRole.ADMIN) {
-            return Result.failure(SecurityException("403 Forbidden: Administrator privileges required."))
+    /**
+     * Fetches strictly server-approved listings from PostgreSQL via GET /api/v1/search/properties.
+     */
+    suspend fun fetchApprovedPropertiesFromBackend(
+        purpose: String? = null,
+        city: String? = null,
+        baseUrl: String = com.example.BuildConfig.OUTBROKER_API_BASE_URL
+    ): Result<List<com.example.data.remote.PropertySummaryDto>> {
+        return runCatching {
+            val api = com.example.data.remote.NetworkModule.createApi(baseUrl)
+            val response = api.searchApprovedProperties(purpose = purpose, city = city)
+            val body = response.body()
+            if (!response.isSuccessful || body == null || !body.success || body.data == null) {
+                throw IllegalStateException(body?.message ?: "Unable to fetch approved listings (HTTP ${response.code()}).")
+            }
+            body.data.content.filter { it.status.equals("APPROVED", ignoreCase = true) }
         }
-        db.withTransaction {
-            adminDao.upsertSetting(SystemSettingEntity(key, value))
-            adminDao.insertActivityLog(
-                AdminActivityLogEntity(
-                    adminId = admin.id,
-                    adminName = admin.fullName,
-                    actionType = "UPDATE_SETTING",
-                    targetType = "SETTING",
-                    targetId = 0,
-                    summary = "Updated system setting '$key' = '$value'"
-                )
-            )
-        }
-        return Result.success(Unit)
     }
 
     suspend fun markNotificationRead(id: Long) = interactionDao.markNotificationRead(id)
