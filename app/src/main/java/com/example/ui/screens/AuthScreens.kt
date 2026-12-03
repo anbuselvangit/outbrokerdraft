@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,9 +39,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -52,13 +56,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.model.UserRole
 import com.example.ui.components.OutbrokerBrandWordmark
@@ -219,13 +229,12 @@ fun AuthGatewayScreen(
                                     modifier = Modifier.fillMaxWidth().testTag("login_email_input")
                                 )
                                 Spacer(Modifier.height(12.dp))
-                                OutlinedTextField(
+                                OutbrokerPasswordTextField(
                                     value = loginPassword,
                                     onValueChange = { loginPassword = it; errorMessage = null },
-                                    label = { Text("Password") },
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("login_password_input")
+                                    label = "Password",
+                                    inputTestTag = "login_password_input",
+                                    toggleTestTag = "login_password_visibility_toggle"
                                 )
                                 if (errorMessage != null) {
                                     Spacer(Modifier.height(10.dp))
@@ -305,13 +314,12 @@ fun AuthGatewayScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Spacer(Modifier.height(10.dp))
-                                OutlinedTextField(
+                                OutbrokerPasswordTextField(
                                     value = regPassword,
                                     onValueChange = { regPassword = it; errorMessage = null },
-                                    label = { Text("Password (min 6 characters)") },
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("reg_password_input")
+                                    label = "Password (min 6 characters)",
+                                    inputTestTag = "reg_password_input",
+                                    toggleTestTag = "reg_password_visibility_toggle"
                                 )
                                 if (errorMessage != null) {
                                     Spacer(Modifier.height(10.dp))
@@ -430,13 +438,12 @@ fun AuthGatewayScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("reset_email_input")
                     )
-                    OutlinedTextField(
+                    OutbrokerPasswordTextField(
                         value = resetPass,
                         onValueChange = { resetPass = it; resetErr = null },
-                        label = { Text("New Password") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("reset_password_input")
+                        label = "New Password",
+                        inputTestTag = "reset_password_input",
+                        toggleTestTag = "reset_password_visibility_toggle"
                     )
                     if (resetErr != null) {
                         ErrorBanner(resetErr!!)
@@ -485,6 +492,67 @@ private fun QuickRoleButton(
         Spacer(Modifier.width(6.dp))
         Text(label, style = MaterialTheme.typography.labelLarge)
     }
+}
+
+@Composable
+internal fun OutbrokerPasswordTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    inputTestTag: String,
+    toggleTestTag: String,
+    modifier: Modifier = Modifier
+) {
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var fieldValue by remember {
+        mutableStateOf(TextFieldValue(text = value, selection = TextRange(value.length)))
+    }
+    if (fieldValue.text != value) {
+        val clampedStart = fieldValue.selection.start.coerceIn(0, value.length)
+        val clampedEnd = fieldValue.selection.end.coerceIn(0, value.length)
+        fieldValue = fieldValue.copy(text = value, selection = TextRange(clampedStart, clampedEnd))
+    }
+
+    OutlinedTextField(
+        value = fieldValue,
+        onValueChange = { updated ->
+            fieldValue = updated
+            if (updated.text != value) {
+                onValueChange(updated.text)
+            }
+        },
+        label = { Text(label) },
+        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            autoCorrectEnabled = false
+        ),
+        singleLine = true,
+        trailingIcon = {
+            IconButton(
+                onClick = { passwordVisible = !passwordVisible },
+                modifier = Modifier
+                    .testTag(toggleTestTag)
+                    .semantics {
+                        stateDescription = if (passwordVisible) "Password visible" else "Password hidden"
+                    }
+            ) {
+                Icon(
+                    imageVector = if (passwordVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                    contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                    tint = if (passwordVisible) OutbrokerRed else InkSecondary
+                )
+            }
+        },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = OutbrokerRed,
+            focusedLabelColor = OutbrokerRed,
+            cursorColor = OutbrokerRed
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(inputTestTag)
+    )
 }
 
 @Composable
