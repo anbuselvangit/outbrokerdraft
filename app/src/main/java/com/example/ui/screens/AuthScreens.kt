@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Architecture
 import androidx.compose.material.icons.filled.Key
@@ -343,7 +342,7 @@ fun AuthGatewayScreen(
                 }
 
                 Spacer(Modifier.height(20.dp))
-                // Quick Connected Role Access (All 4 Roles share the same persistent relational DB)
+                // Quick Customer Role Access (Tenant, Buyer, Owner — Admin moved to separate Admin Web Dashboard)
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = PureWhite),
@@ -352,12 +351,12 @@ fun AuthGatewayScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Quick Role Access (Connected Persistent DB)",
+                            text = "Quick Customer Role Access",
                             style = MaterialTheme.typography.titleSmall,
                             color = OutbrokerRedDark
                         )
                         Text(
-                            text = "Test the live Owner Submission -> Admin Approval -> Tenant/Buyer Discovery workflow across all 4 roles.",
+                            text = "Explore rental discovery as Tenant, compare properties for sale as Buyer, or submit & verify listings as Owner.",
                             style = MaterialTheme.typography.bodySmall,
                             color = InkSecondary
                         )
@@ -378,23 +377,11 @@ fun AuthGatewayScreen(
                                 onClick = { onQuickRoleLogin(UserRole.BUYER) },
                                 modifier = Modifier.weight(1f).testTag("quick_role_buyer")
                             )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
                             QuickRoleButton(
                                 label = "Owner",
                                 icon = Icons.Filled.Apartment,
                                 onClick = { onQuickRoleLogin(UserRole.OWNER) },
                                 modifier = Modifier.weight(1f).testTag("quick_role_owner")
-                            )
-                            QuickRoleButton(
-                                label = "Admin",
-                                icon = Icons.Filled.AdminPanelSettings,
-                                onClick = { onQuickRoleLogin(UserRole.ADMIN) },
-                                modifier = Modifier.weight(1f).testTag("quick_role_admin")
                             )
                         }
                         Spacer(Modifier.height(12.dp))

@@ -161,7 +161,7 @@ fun ProfileAndRoleHubScreen(
         item {
             SectionHeaderRow(
                 title = "Account & Role Access",
-                subtitle = "Persistent relational storage active across all 4 roles"
+                subtitle = "Customer roles connected to OUTBROKER backend (Tenant, Buyer, Owner)"
             )
         }
         item {
@@ -220,20 +220,17 @@ fun ProfileAndRoleHubScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = OutbrokerRed)
                         Spacer(Modifier.width(8.dp))
-                        Text("Switch Role Dashboard (Same Connected DB)", style = MaterialTheme.typography.titleMedium, color = OutbrokerRedDark)
+                        Text("Switch Customer Role Dashboard", style = MaterialTheme.typography.titleMedium, color = OutbrokerRedDark)
                     }
                     Text(
-                        text = "Test end-to-end integration: post a listing as Owner -> verify & approve as Admin -> discover live as Tenant or Buyer.",
+                        text = "Switch between Tenant, Buyer, and Owner views. Property verification and Admin approvals are managed exclusively in the separate OUTBROKER Admin Web Dashboard.",
                         style = MaterialTheme.typography.bodySmall,
                         color = InkSecondary
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RoleSwitchChip(UserRole.TENANT, user.roleEnum == UserRole.TENANT, onSwitchRoleAccount, Modifier.weight(1f))
                         RoleSwitchChip(UserRole.BUYER, user.roleEnum == UserRole.BUYER, onSwitchRoleAccount, Modifier.weight(1f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RoleSwitchChip(UserRole.OWNER, user.roleEnum == UserRole.OWNER, onSwitchRoleAccount, Modifier.weight(1f))
-                        RoleSwitchChip(UserRole.ADMIN, user.roleEnum == UserRole.ADMIN, onSwitchRoleAccount, Modifier.weight(1f))
                     }
                 }
             }

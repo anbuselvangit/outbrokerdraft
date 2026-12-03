@@ -41,14 +41,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             try {
                 Claims claims = jwtTokenProvider.parseAndValidate(token);
                 if ("ACCESS".equals(claims.get("type", String.class))) {
+                    String audience = claims.get("aud", String.class);
+                    boolean isAdminRoute = request.getRequestURI().startsWith("/api/v1/admin/");
                     Long userId = Long.parseLong(claims.getSubject());
                     Optional<User> optUser = userRepository.findById(userId);
                     if (optUser.isPresent() && "ACTIVE".equalsIgnoreCase(optUser.get().getStatus())) {
                         User user = optUser.get();
-                        SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + user.getRole().toUpperCase());
-                        UsernamePasswordAuthenticationToken auth =
-                                new UsernamePasswordAuthenticationToken(user.getId(), null, List.of(authority));
-                        SecurityContextHolder.getContext().setAuthentication(auth);
+                        String role = user.getRole().toUpperCase();
+                        boolean audienceValid = isAdminRoute
+                                ? (JwtTokenProvider.AUDIENCE_ADMIN.equals(audience) && "ADMIN".equals(role))
+                                : (JwtTokenProvider.AUDIENCE_CUSTOMER.equals(audience) || JwtTokenProvider.AUDIENCE_ADMIN.equals(audience));
+                        if (audienceValid) {
+                            SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + role);
+                            UsernamePasswordAuthenticationToken auth =
+                                    new UsernamePasswordAuthenticationToken(user.getId(), null, List.of(authority));
+                            SecurityContextHolder.getContext().setAuthentication(auth);
+                        }
                     }
                 }
             } catch (JwtException | IllegalArgumentException ignored) {

@@ -394,11 +394,15 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun quickRoleLogin(role: UserRole) {
+        if (role == UserRole.ADMIN) {
+            emitMessage("Administrator access is restricted to the OUTBROKER Admin Web Dashboard.")
+            return
+        }
         val email = when (role) {
             UserRole.TENANT -> "tenant@outbroker.in"
             UserRole.BUYER -> "buyer@outbroker.in"
             UserRole.OWNER -> "owner@outbroker.in"
-            UserRole.ADMIN -> "admin@outbroker.in"
+            UserRole.ADMIN -> return
         }
         viewModelScope.launch {
             repository.quickDemoLogin(email).fold(

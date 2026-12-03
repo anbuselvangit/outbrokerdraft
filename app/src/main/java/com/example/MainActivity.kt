@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddBusiness
-import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Architecture
 import androidx.compose.material.icons.filled.CompareArrows
@@ -72,7 +71,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.PropertyFull
 import com.example.data.model.UserRole
 import com.example.ui.components.OutbrokerBrandWordmark
-import com.example.ui.screens.AdminControlCenterScreen
 import com.example.ui.screens.AuthGatewayScreen
 import com.example.ui.screens.BlueprintExplorerScreen
 import com.example.ui.screens.BuyerCompareScreen
@@ -122,24 +120,16 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
     val compareIds by vm.comparePropertyIds.collectAsStateWithLifecycle()
     val compareProperties by vm.compareProperties.collectAsStateWithLifecycle()
     val ownerProperties by vm.ownerProperties.collectAsStateWithLifecycle()
-    val adminAllProperties by vm.adminAllProperties.collectAsStateWithLifecycle()
-    val allUsers by vm.allUsers.collectAsStateWithLifecycle()
     val enquiries by vm.enquiriesWithDetails.collectAsStateWithLifecycle()
     val visits by vm.visitsWithDetails.collectAsStateWithLifecycle()
-    val reports by vm.reportsWithDetails.collectAsStateWithLifecycle()
     val approvalHistory by vm.approvalHistoryList.collectAsStateWithLifecycle()
     val gpsLogs by vm.gpsLogs.collectAsStateWithLifecycle()
-    val locationHistory by vm.locationHistory.collectAsStateWithLifecycle()
     val propertyDocuments by vm.propertyDocuments.collectAsStateWithLifecycle()
     val lastGpsEvaluation by vm.lastGpsEvaluation.collectAsStateWithLifecycle()
-    val activityLogs by vm.adminActivityLogs.collectAsStateWithLifecycle()
     val systemSettings by vm.systemSettings.collectAsStateWithLifecycle()
-    val analytics by vm.adminAnalytics.collectAsStateWithLifecycle()
-    val activeAdminSection by vm.activeAdminSection.collectAsStateWithLifecycle()
     val notifications by vm.notifications.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadNotificationCount.collectAsStateWithLifecycle()
     val blueprintProgress by vm.blueprintProgressMap.collectAsStateWithLifecycle()
-    val backendHealthStatus by vm.backendHealthStatus.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -187,8 +177,18 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
         return
     }
 
-    // Auth Gateway if no active session
+    // Auth Gateway if no active session, or if a stale Admin session was cached
     val activeUser = currentUser
+    if (activeUser != null && activeUser.roleEnum == UserRole.ADMIN) {
+        LaunchedEffect(activeUser.id) {
+            vm.logout()
+            vm.emitMessage("Administrator access is only available on the OUTBROKER Admin Web Dashboard.")
+        }
+        Box(modifier = Modifier.fillMaxSize().background(PureWhite), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = OutbrokerRed)
+        }
+        return
+    }
     if (activeUser == null) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
@@ -323,10 +323,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                 NavTabItem("Leads", Icons.Filled.Forum, "nav_owner_leads"),
                 NavTabItem("Profile", Icons.Filled.Person, "nav_owner_profile")
             )
-            UserRole.ADMIN -> listOf(
-                NavTabItem("Admin Panel", Icons.Filled.AdminPanelSettings, "nav_admin_panel"),
-                NavTabItem("Profile", Icons.Filled.Person, "nav_admin_profile")
-            )
+            UserRole.ADMIN -> emptyList()
         }
     }
     val safeTab = selectedTab.coerceIn(0, tabs.lastIndex)
@@ -559,38 +556,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                 )
                             }
 
-                            UserRole.ADMIN -> when (safeTab) {
-                                0 -> AdminControlCenterScreen(
-                                    activeSection = activeAdminSection,
-                                    analytics = analytics,
-                                    users = allUsers,
-                                    allProperties = adminAllProperties,
-                                    approvalHistory = approvalHistory,
-                                    gpsLogs = gpsLogs,
-                                    locationHistory = locationHistory,
-                                    documents = propertyDocuments,
-                                    reports = reports,
-                                    activityLogs = activityLogs,
-                                    settings = systemSettings,
-                                    getDuplicateMatches = vm::getDuplicateMatchesFor,
-                                    onSelectSection = vm::selectAdminSection,
-                                    onOpenPropertyDetail = { openPropertyDetailId = it },
-                                    onDecideProperty = { id, decision, reason -> vm.adminDecideProperty(id, decision, reason) },
-                                    onVerifyDocument = vm::adminVerifyDocument,
-                                    onToggleUserStatus = vm::adminToggleUserStatus,
-                                    onResolveReport = vm::adminResolveReport,
-                                    onUpdateSetting = vm::adminUpdateSetting,
-                                    onDeleteProperty = { vm.ownerRemoveProperty(it, deletePermanently = true) },
-                                    backendHealthStatus = backendHealthStatus,
-                                    onTestBackendHealth = vm::checkBackendHealth
-                                )
-                                else -> ProfileAndRoleHubScreen(
-                                    user = activeUser,
-                                    onSwitchRoleAccount = vm::quickRoleLogin,
-                                    onOpenBlueprint = { showBlueprintExplorer = true },
-                                    onLogout = vm::logout
-                                )
-                            }
+                            UserRole.ADMIN -> Unit
                         }
                     }
                 }

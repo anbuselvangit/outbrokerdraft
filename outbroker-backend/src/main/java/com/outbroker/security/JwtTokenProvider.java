@@ -41,7 +41,10 @@ public class JwtTokenProvider {
         this.signingKey = Keys.hmacShaKeyFor(keyBytes);
     }
 
-    public String generateAccessToken(Long userId, String email, String role) {
+    public static final String AUDIENCE_CUSTOMER = "CUSTOMER_APP";
+    public static final String AUDIENCE_ADMIN = "ADMIN_WEB";
+
+    public String generateAccessToken(Long userId, String email, String role, String audience) {
         Date now = new Date();
         Date expiry = new Date(now.getTime() + accessExpirationMs);
         return Jwts.builder()
@@ -49,18 +52,20 @@ public class JwtTokenProvider {
                 .claim("email", email)
                 .claim("role", role)
                 .claim("type", "ACCESS")
+                .claim("aud", audience)
                 .issuedAt(now)
                 .expiration(expiry)
                 .signWith(signingKey)
                 .compact();
     }
 
-    public String generateRefreshToken(Long userId) {
+    public String generateRefreshToken(Long userId, String audience) {
         Date now = new Date();
         Date expiry = new Date(now.getTime() + refreshExpirationMs);
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("type", "REFRESH")
+                .claim("aud", audience)
                 .issuedAt(now)
                 .expiration(expiry)
                 .signWith(signingKey)

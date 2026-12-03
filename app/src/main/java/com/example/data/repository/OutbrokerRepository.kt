@@ -80,10 +80,15 @@ class OutbrokerRepository(
     fun observeNotifications(userId: Long): Flow<List<NotificationEntity>> =
         interactionDao.observeUserNotifications(userId)
 
-    // --- Authentication, Registration & Forgot/Reset Password ---
+    // --- Authentication, Registration & Forgot/Reset Password (Customer App: Tenant, Buyer, Owner Only) ---
     suspend fun login(email: String, password: String): Result<UserEntity> {
         val user = userDao.getUserByEmail(email.trim())
             ?: return Result.failure(IllegalArgumentException("No account found for this email."))
+        if (user.roleEnum == UserRole.ADMIN) {
+            return Result.failure(
+                SecurityException("Administrator accounts must sign in through the OUTBROKER Admin Web Dashboard.")
+            )
+        }
         if (!SecurityUtils.verifyPassword(password, user.passwordHash)) {
             return Result.failure(IllegalArgumentException("Invalid email or password."))
         }
@@ -97,6 +102,11 @@ class OutbrokerRepository(
     suspend fun quickDemoLogin(email: String): Result<UserEntity> {
         val user = userDao.getUserByEmail(email)
             ?: return Result.failure(IllegalArgumentException("Demo account not found."))
+        if (user.roleEnum == UserRole.ADMIN) {
+            return Result.failure(
+                SecurityException("Administrator access is only available on the OUTBROKER Admin Web Dashboard.")
+            )
+        }
         if (user.statusEnum == UserStatus.SUSPENDED) {
             return Result.failure(IllegalStateException("This account is currently suspended."))
         }
