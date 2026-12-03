@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -45,6 +46,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,10 +83,12 @@ fun AuthGatewayScreen(
     onBeginRegister: (String, String, String, String, UserRole, String, (String) -> Unit) -> Unit,
     onVerifyOtp: (String, (String) -> Unit) -> Unit,
     onCancelOtp: () -> Unit,
+    onResetPassword: (email: String, newPassword: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onOpenBlueprint: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showForgotDialog by remember { mutableStateOf(false) }
 
     // Login state
     var loginEmail by remember { mutableStateOf("tenant@outbroker.in") }
@@ -236,6 +240,13 @@ fun AuthGatewayScreen(
                                     Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text("Sign In to OUTBROKER")
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                TextButton(
+                                    onClick = { showForgotDialog = true },
+                                    modifier = Modifier.align(Alignment.End).testTag("forgot_password_button")
+                                ) {
+                                    Text("Forgot / Reset Password?", color = OutbrokerRed)
                                 }
                             } else {
                                 Text(
@@ -395,6 +406,65 @@ fun AuthGatewayScreen(
                 }
             }
         }
+    }
+
+    if (showForgotDialog) {
+        var resetEmail by remember { mutableStateOf(loginEmail) }
+        var resetPass by remember { mutableStateOf("") }
+        var resetErr by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showForgotDialog = false },
+            containerColor = PureWhite,
+            title = { Text("Reset Account Password", color = OutbrokerRedDark) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Enter your registered email and a new password (min 6 characters).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary
+                    )
+                    OutlinedTextField(
+                        value = resetEmail,
+                        onValueChange = { resetEmail = it; resetErr = null },
+                        label = { Text("Registered Email") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("reset_email_input")
+                    )
+                    OutlinedTextField(
+                        value = resetPass,
+                        onValueChange = { resetPass = it; resetErr = null },
+                        label = { Text("New Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("reset_password_input")
+                    )
+                    if (resetErr != null) {
+                        ErrorBanner(resetErr!!)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onResetPassword(
+                            resetEmail,
+                            resetPass,
+                            {
+                                loginEmail = resetEmail.trim()
+                                loginPassword = resetPass
+                                showForgotDialog = false
+                            },
+                            { resetErr = it }
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
+                    modifier = Modifier.testTag("confirm_reset_password_button")
+                ) { Text("Update Password") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForgotDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

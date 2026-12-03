@@ -79,10 +79,12 @@ import com.example.ui.screens.BuyerCompareScreen
 import com.example.ui.screens.MarketplaceDiscoverScreen
 import com.example.ui.screens.NotificationsCenterScreen
 import com.example.ui.screens.OwnerLeadsScreen
+import com.example.data.local.DatabaseSeeder
 import com.example.ui.screens.OwnerMyPropertiesScreen
 import com.example.ui.screens.OwnerPropertyFormScreen
 import com.example.ui.screens.ProfileAndRoleHubScreen
 import com.example.ui.screens.PropertyDetailScreen
+import com.example.ui.screens.PropertyVerificationScreen
 import com.example.ui.screens.SavedFavouritesScreen
 import com.example.ui.screens.UserActivityScreen
 import com.example.ui.theme.BorderHairline
@@ -126,6 +128,10 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
     val visits by vm.visitsWithDetails.collectAsStateWithLifecycle()
     val reports by vm.reportsWithDetails.collectAsStateWithLifecycle()
     val approvalHistory by vm.approvalHistoryList.collectAsStateWithLifecycle()
+    val gpsLogs by vm.gpsLogs.collectAsStateWithLifecycle()
+    val locationHistory by vm.locationHistory.collectAsStateWithLifecycle()
+    val propertyDocuments by vm.propertyDocuments.collectAsStateWithLifecycle()
+    val lastGpsEvaluation by vm.lastGpsEvaluation.collectAsStateWithLifecycle()
     val activityLogs by vm.adminActivityLogs.collectAsStateWithLifecycle()
     val systemSettings by vm.systemSettings.collectAsStateWithLifecycle()
     val analytics by vm.adminAnalytics.collectAsStateWithLifecycle()
@@ -144,6 +150,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
 
     var selectedTab by rememberSaveable(currentUser?.id, currentUser?.role) { mutableIntStateOf(0) }
     var openPropertyDetailId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var verifyPropertyId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     var showBlueprintExplorer by rememberSaveable { mutableStateOf(false) }
     var ownerFormVisible by rememberSaveable { mutableStateOf(false) }
@@ -195,6 +202,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                     onBeginRegister = vm::beginRegistrationWithOtp,
                     onVerifyOtp = vm::verifyOtpAndCompleteRegistration,
                     onCancelOtp = vm::cancelOtpRegistration,
+                    onResetPassword = vm::resetPassword,
                     onOpenBlueprint = { showBlueprintExplorer = true }
                 )
             }
@@ -239,6 +247,32 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                     },
                     onSubmitNew = vm::submitProperty,
                     onSubmitEdit = vm::editProperty
+                )
+            }
+        }
+        return
+    }
+
+    val verifyTarget = verifyPropertyId?.let { id -> ownerProperties.firstOrNull { it.property.id == id } }
+    if (verifyTarget != null && activeUser.roleEnum == UserRole.OWNER) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { innerPadding ->
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                PropertyVerificationScreen(
+                    propertyFull = verifyTarget,
+                    gpsLogs = gpsLogs.filter { it.propertyId == verifyTarget.property.id },
+                    documents = propertyDocuments.filter { it.propertyId == verifyTarget.property.id },
+                    lastEvaluation = lastGpsEvaluation,
+                    maxAccuracyThresholdMeters = systemSettings[DatabaseSeeder.KEY_GPS_ACCURACY_THRESHOLD_M]?.toFloatOrNull() ?: 20f,
+                    onBack = {
+                        vm.clearLastGpsEvaluation()
+                        verifyPropertyId = null
+                    },
+                    onVerifyGpsOnly = vm::verifyLiveGpsOnly,
+                    onVerifyAndUploadLivePhoto = vm::verifyAndUploadLivePhoto,
+                    onUploadDocument = vm::uploadPropertyDocument
                 )
             }
         }
@@ -503,6 +537,10 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                         editingProperty = prop
                                         ownerFormVisible = true
                                     },
+                                    onOpenVerification = {
+                                        vm.clearLastGpsEvaluation()
+                                        verifyPropertyId = it
+                                    },
                                     onDeactivate = { vm.ownerRemoveProperty(it, deletePermanently = false) },
                                     onDelete = { vm.ownerRemoveProperty(it, deletePermanently = true) }
                                 )
@@ -528,6 +566,9 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     users = allUsers,
                                     allProperties = adminAllProperties,
                                     approvalHistory = approvalHistory,
+                                    gpsLogs = gpsLogs,
+                                    locationHistory = locationHistory,
+                                    documents = propertyDocuments,
                                     reports = reports,
                                     activityLogs = activityLogs,
                                     settings = systemSettings,
@@ -535,6 +576,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     onSelectSection = vm::selectAdminSection,
                                     onOpenPropertyDetail = { openPropertyDetailId = it },
                                     onDecideProperty = { id, decision, reason -> vm.adminDecideProperty(id, decision, reason) },
+                                    onVerifyDocument = vm::adminVerifyDocument,
                                     onToggleUserStatus = vm::adminToggleUserStatus,
                                     onResolveReport = vm::adminResolveReport,
                                     onUpdateSetting = vm::adminUpdateSetting,

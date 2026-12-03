@@ -67,6 +67,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.ApprovalHistoryEntity
 import com.example.data.model.ListingPurpose
+import com.example.data.model.PhotoVerificationStatus
 import com.example.data.model.PropertyFull
 import com.example.data.model.UserRole
 import com.example.ui.components.PropertyMediaImage
@@ -170,6 +171,25 @@ fun PropertyDetailScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+                val activeImage = images[pagerState.currentPage]
+                Surface(
+                    color = if (activeImage.verificationEnum == PhotoVerificationStatus.VERIFIED) StatusApprovedBg else InkPrimary.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
+                ) {
+                    Text(
+                        text = if (activeImage.verificationEnum == PhotoVerificationStatus.VERIFIED) {
+                            val dist = activeImage.distanceMeters?.let { "%.1fm".format(Locale.US, it) } ?: "in geofence"
+                            "GPS Verified Photo ($dist)"
+                        } else {
+                            "Unverified Photo"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (activeImage.verificationEnum == PhotoVerificationStatus.VERIFIED) StatusApprovedText else PureWhite,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
                 Surface(
                     color = InkPrimary.copy(alpha = 0.78f),
                     shape = RoundedCornerShape(10.dp),
@@ -233,10 +253,33 @@ fun PropertyDetailScreen(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Coordinates: %.4f° N, %.4f° E • ${prop.city}".format(Locale.US, prop.latitude, prop.longitude),
+                            text = "Coordinates: %.5f° N, %.5f° E • Geofence: %.0fm • ${prop.city}".format(
+                                Locale.US,
+                                prop.latitude,
+                                prop.longitude,
+                                prop.geofenceRadiusMeters
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = InkMuted
                         )
+                        if (prop.locationVerified) {
+                            Spacer(Modifier.height(6.dp))
+                            Surface(color = StatusApprovedBg, shape = RoundedCornerShape(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(Icons.Filled.Verified, contentDescription = "Verified GPS Location", tint = StatusApprovedText, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Verified GPS Location • ${propertyFull.verifiedPhotoCount} live geofenced photo(s)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusApprovedText,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
 
                         if (!prop.rejectionReason.isNullOrBlank()) {
                             Spacer(Modifier.height(10.dp))

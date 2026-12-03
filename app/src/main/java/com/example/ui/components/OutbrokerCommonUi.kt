@@ -189,10 +189,16 @@ fun PropertyStatusBadge(
 ) {
     val (bg, text, border) = when (status) {
         PropertyStatus.APPROVED -> Triple(StatusApprovedBg, StatusApprovedText, StatusApprovedBorder)
-        PropertyStatus.PENDING_APPROVAL -> Triple(StatusPendingBg, StatusPendingText, StatusPendingBorder)
-        PropertyStatus.CHANGES_REQUESTED -> Triple(StatusChangesBg, StatusChangesText, StatusChangesBorder)
-        PropertyStatus.REJECTED -> Triple(StatusRejectedBg, StatusRejectedText, StatusRejectedBorder)
-        PropertyStatus.DEACTIVATED, PropertyStatus.EXPIRED -> Triple(StatusNeutralBg, StatusNeutralText, BorderHairline)
+        PropertyStatus.PENDING_APPROVAL,
+        PropertyStatus.RESUBMITTED,
+        PropertyStatus.PENDING_LOCATION_VERIFICATION -> Triple(StatusPendingBg, StatusPendingText, StatusPendingBorder)
+        PropertyStatus.CHANGES_REQUESTED,
+        PropertyStatus.DRAFT -> Triple(StatusChangesBg, StatusChangesText, StatusChangesBorder)
+        PropertyStatus.REJECTED,
+        PropertyStatus.SUSPENDED -> Triple(StatusRejectedBg, StatusRejectedText, StatusRejectedBorder)
+        PropertyStatus.SOLD_RENTED,
+        PropertyStatus.DEACTIVATED,
+        PropertyStatus.EXPIRED -> Triple(StatusNeutralBg, StatusNeutralText, BorderHairline)
     }
     Surface(
         color = bg,
@@ -283,7 +289,7 @@ fun PropertyListingCard(
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "Verified",
+                                    text = if (prop.locationVerified) "GPS & Admin Verified" else "Admin Verified",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = StatusApprovedText,
                                     fontWeight = FontWeight.Bold

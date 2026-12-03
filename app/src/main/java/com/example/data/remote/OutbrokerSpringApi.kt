@@ -28,6 +28,9 @@ interface OutbrokerSpringApi {
     @POST("auth/verify-otp")
     suspend fun verifyOtp(@Body request: OtpVerifyRequestDto): Response<AuthResponseDto>
 
+    @POST("auth/reset-password")
+    suspend fun resetPassword(@Body request: ResetPasswordDto): Response<ApiEnvelopeDto<Unit>>
+
     @GET("search/properties")
     suspend fun searchApprovedProperties(
         @Query("purpose") purpose: String,
@@ -87,6 +90,20 @@ interface OutbrokerSpringApi {
         @Path("id") propertyId: Long,
         @Body body: AdminDecisionDto
     ): Response<PropertySummaryDto>
+
+    @POST("properties/{id}/verify-photo-gps")
+    suspend fun verifyPhotoGps(
+        @Header("Authorization") bearerToken: String,
+        @Path("id") propertyId: Long,
+        @Body body: VerifyPhotoGpsDto
+    ): Response<ApiEnvelopeDto<GpsValidationResponseDto>>
+
+    @PATCH("admin/documents/{documentId}/verify")
+    suspend fun adminVerifyDocument(
+        @Header("Authorization") bearerToken: String,
+        @Path("documentId") documentId: Long,
+        @Body body: AdminDecisionDto
+    ): Response<ApiEnvelopeDto<Unit>>
 }
 
 data class RegisterRequestDto(
@@ -148,4 +165,25 @@ data class HealthPayloadDto(
     val service: String,
     val version: String? = null,
     val serverTime: String? = null
+)
+
+data class ResetPasswordDto(val email: String, val newPassword: String)
+
+data class VerifyPhotoGpsDto(
+    val registeredLat: Double,
+    val registeredLng: Double,
+    val geofenceRadiusMeters: Double,
+    val maxAccuracyMeters: Double,
+    val capturedLat: Double?,
+    val capturedLng: Double?,
+    val accuracyMeters: Double?,
+    val isMockLocation: Boolean,
+    val captureNonce: String
+)
+
+data class GpsValidationResponseDto(
+    val passed: Boolean,
+    val resultCode: String,
+    val distanceMeters: Double?,
+    val message: String
 )

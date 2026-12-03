@@ -7,16 +7,23 @@ import androidx.room.RoomDatabase
 import com.example.data.model.AdminActivityLogEntity
 import com.example.data.model.ApprovalHistoryEntity
 import com.example.data.model.BlueprintProgressEntity
+import com.example.data.model.DocumentType
+import com.example.data.model.DocumentVerificationStatus
 import com.example.data.model.EnquiryEntity
 import com.example.data.model.EnquiryStatus
 import com.example.data.model.FavouriteEntity
 import com.example.data.model.FurnishingType
+import com.example.data.model.GpsVerificationLogEntity
+import com.example.data.model.GpsVerificationResult
 import com.example.data.model.ListingPurpose
 import com.example.data.model.NotificationEntity
 import com.example.data.model.NotificationType
+import com.example.data.model.PhotoVerificationStatus
 import com.example.data.model.PropertyAmenityEntity
+import com.example.data.model.PropertyDocumentEntity
 import com.example.data.model.PropertyEntity
 import com.example.data.model.PropertyImageEntity
+import com.example.data.model.PropertyLocationHistoryEntity
 import com.example.data.model.PropertyReportEntity
 import com.example.data.model.PropertyStatus
 import com.example.data.model.PropertyType
@@ -34,6 +41,9 @@ import com.example.data.repository.SecurityUtils
         UserEntity::class,
         PropertyEntity::class,
         PropertyImageEntity::class,
+        GpsVerificationLogEntity::class,
+        PropertyLocationHistoryEntity::class,
+        PropertyDocumentEntity::class,
         PropertyAmenityEntity::class,
         FavouriteEntity::class,
         EnquiryEntity::class,
@@ -45,12 +55,13 @@ import com.example.data.repository.SecurityUtils
         SystemSettingEntity::class,
         BlueprintProgressEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class OutbrokerDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao
     abstract fun propertyDao(): PropertyDao
+    abstract fun verificationDao(): VerificationDao
     abstract fun interactionDao(): InteractionDao
     abstract fun adminDao(): AdminDao
     abstract fun blueprintDao(): BlueprintDao
@@ -78,13 +89,14 @@ object DatabaseSeeder {
     const val KEY_DUPLICATE_RADIUS_M = "duplicate_detection_radius_meters"
     const val KEY_REAPPROVAL_ON_EDIT = "require_reapproval_on_critical_edit"
     const val KEY_BACKEND_URL = "spring_boot_backend_base_url"
+    const val KEY_GEOFENCE_RADIUS_M = "default_geofence_radius_meters"
+    const val KEY_GPS_ACCURACY_THRESHOLD_M = "max_gps_accuracy_threshold_meters"
 
     suspend fun seedIfEmpty(db: OutbrokerDatabase) {
         if (db.userDao().getUserCount() > 0) return
 
         val now = System.currentTimeMillis()
         val day = 86_400_000L
-
         val demoHash = SecurityUtils.hashPassword("Outbroker@123")
 
         val tenantId = db.userDao().insertUser(
@@ -143,7 +155,6 @@ object DatabaseSeeder {
             )
         )
 
-        // 1. APPROVED Rent Apartment
         val p1 = db.propertyDao().insertProperty(
             PropertyEntity(
                 ownerId = ownerId,
@@ -165,6 +176,9 @@ object DatabaseSeeder {
                 address = "100 Feet Road, HAL 2nd Stage, Indiranagar, Bengaluru",
                 latitude = 12.9784,
                 longitude = 77.6408,
+                geofenceRadiusMeters = 50.0,
+                locationVerified = true,
+                ownershipInfo = "Freehold Title Deed #BLR-8821",
                 status = PropertyStatus.APPROVED.name,
                 verifiedBadge = true,
                 reviewedByAdminId = adminId,
@@ -176,8 +190,32 @@ object DatabaseSeeder {
         )
         db.propertyDao().insertImages(
             listOf(
-                PropertyImageEntity(propertyId = p1, imageRef = "drawable:apartment", isCover = true, sortOrder = 0),
-                PropertyImageEntity(propertyId = p1, imageRef = "drawable:penthouse", isCover = false, sortOrder = 1)
+                PropertyImageEntity(
+                    propertyId = p1,
+                    uploaderId = ownerId,
+                    imageRef = "drawable:apartment",
+                    isCover = true,
+                    sortOrder = 0,
+                    capturedLat = 12.97845,
+                    capturedLng = 77.64084,
+                    gpsAccuracyMeters = 8.4f,
+                    distanceMeters = 7.1,
+                    verificationStatus = PhotoVerificationStatus.VERIFIED.name,
+                    capturedAt = now - 6 * day
+                ),
+                PropertyImageEntity(
+                    propertyId = p1,
+                    uploaderId = ownerId,
+                    imageRef = "drawable:penthouse",
+                    isCover = false,
+                    sortOrder = 1,
+                    capturedLat = 12.97842,
+                    capturedLng = 77.64081,
+                    gpsAccuracyMeters = 9.2f,
+                    distanceMeters = 3.6,
+                    verificationStatus = PhotoVerificationStatus.VERIFIED.name,
+                    capturedAt = now - 6 * day
+                )
             )
         )
         db.propertyDao().insertAmenities(
@@ -185,7 +223,6 @@ object DatabaseSeeder {
                 .map { PropertyAmenityEntity(propertyId = p1, amenityName = it) }
         )
 
-        // 2. APPROVED Rent Studio
         val p2 = db.propertyDao().insertProperty(
             PropertyEntity(
                 ownerId = ownerId,
@@ -207,6 +244,8 @@ object DatabaseSeeder {
                 address = "80 Feet Road, 4th Block, Koramangala, Bengaluru",
                 latitude = 12.9352,
                 longitude = 77.6245,
+                geofenceRadiusMeters = 50.0,
+                locationVerified = true,
                 status = PropertyStatus.APPROVED.name,
                 verifiedBadge = true,
                 reviewedByAdminId = adminId,
@@ -218,8 +257,19 @@ object DatabaseSeeder {
         )
         db.propertyDao().insertImages(
             listOf(
-                PropertyImageEntity(propertyId = p2, imageRef = "drawable:studio", isCover = true, sortOrder = 0),
-                PropertyImageEntity(propertyId = p2, imageRef = "drawable:apartment", isCover = false, sortOrder = 1)
+                PropertyImageEntity(
+                    propertyId = p2,
+                    uploaderId = ownerId,
+                    imageRef = "drawable:studio",
+                    isCover = true,
+                    sortOrder = 0,
+                    capturedLat = 12.93523,
+                    capturedLng = 77.62455,
+                    gpsAccuracyMeters = 10.5f,
+                    distanceMeters = 6.4,
+                    verificationStatus = PhotoVerificationStatus.VERIFIED.name,
+                    capturedAt = now - 5 * day
+                )
             )
         )
         db.propertyDao().insertAmenities(
@@ -227,7 +277,6 @@ object DatabaseSeeder {
                 .map { PropertyAmenityEntity(propertyId = p2, amenityName = it) }
         )
 
-        // 3. APPROVED Sale Villa
         val p3 = db.propertyDao().insertProperty(
             PropertyEntity(
                 ownerId = ownerId,
@@ -249,6 +298,9 @@ object DatabaseSeeder {
                 address = "Palm Meadows Cross, Varthur Main Rd, Whitefield, Bengaluru",
                 latitude = 12.9698,
                 longitude = 77.7499,
+                geofenceRadiusMeters = 50.0,
+                locationVerified = true,
+                ownershipInfo = "RERA & A-Khata Registered",
                 status = PropertyStatus.APPROVED.name,
                 verifiedBadge = true,
                 reviewedByAdminId = adminId,
@@ -260,16 +312,26 @@ object DatabaseSeeder {
         )
         db.propertyDao().insertImages(
             listOf(
-                PropertyImageEntity(propertyId = p3, imageRef = "drawable:villa", isCover = true, sortOrder = 0),
-                PropertyImageEntity(propertyId = p3, imageRef = "drawable:penthouse", isCover = false, sortOrder = 1)
+                PropertyImageEntity(
+                    propertyId = p3,
+                    uploaderId = ownerId,
+                    imageRef = "drawable:villa",
+                    isCover = true,
+                    sortOrder = 0,
+                    capturedLat = 12.96982,
+                    capturedLng = 77.74991,
+                    gpsAccuracyMeters = 7.8f,
+                    distanceMeters = 2.5,
+                    verificationStatus = PhotoVerificationStatus.VERIFIED.name,
+                    capturedAt = now - 4 * day
+                )
             )
         )
         db.propertyDao().insertAmenities(
-            listOf("Swimming Pool", "Covered Parking", "Clubhouse", "24/7 Security", "Gated Society", "Solar Power")
+            listOf("Swimming Pool", "Covered Parking", "Clubhouse", "24/7 Security", "Gated Society")
                 .map { PropertyAmenityEntity(propertyId = p3, amenityName = it) }
         )
 
-        // 4. APPROVED Sale Penthouse
         val p4 = db.propertyDao().insertProperty(
             PropertyEntity(
                 ownerId = owner2Id,
@@ -278,19 +340,18 @@ object DatabaseSeeder {
                 purpose = ListingPurpose.SALE.name,
                 propertyType = PropertyType.APARTMENT.name,
                 priceAmount = 42000000,
-                depositAmount = 0,
-                maintenanceAmount = 12000,
                 bhk = 3,
                 bathrooms = 3,
                 areaSqft = 2150,
                 furnishing = FurnishingType.FULLY_FURNISHED.name,
-                tenantPreference = TenantPreference.ANY.name,
                 availabilityDate = "Ready to Move",
                 city = "Mumbai",
                 locality = "Bandra West",
                 address = "Pali Hill Avenue, Bandra West, Mumbai",
                 latitude = 19.0607,
                 longitude = 72.8362,
+                geofenceRadiusMeters = 50.0,
+                locationVerified = true,
                 status = PropertyStatus.APPROVED.name,
                 verifiedBadge = true,
                 reviewedByAdminId = adminId,
@@ -302,55 +363,26 @@ object DatabaseSeeder {
         )
         db.propertyDao().insertImages(
             listOf(
-                PropertyImageEntity(propertyId = p4, imageRef = "drawable:penthouse", isCover = true, sortOrder = 0),
-                PropertyImageEntity(propertyId = p4, imageRef = "drawable:apartment", isCover = false, sortOrder = 1)
+                PropertyImageEntity(
+                    propertyId = p4,
+                    uploaderId = owner2Id,
+                    imageRef = "drawable:penthouse",
+                    isCover = true,
+                    sortOrder = 0,
+                    capturedLat = 19.06071,
+                    capturedLng = 72.83622,
+                    gpsAccuracyMeters = 11.0f,
+                    distanceMeters = 2.4,
+                    verificationStatus = PhotoVerificationStatus.VERIFIED.name,
+                    capturedAt = now - 3 * day
+                )
             )
         )
         db.propertyDao().insertAmenities(
-            listOf("Covered Parking", "Lift", "Gym", "24/7 Security", "Clubhouse", "Power Backup")
+            listOf("Covered Parking", "Lift", "Gym", "24/7 Security", "Clubhouse")
                 .map { PropertyAmenityEntity(propertyId = p4, amenityName = it) }
         )
 
-        // 5. APPROVED Sale Apartment in Bengaluru (great for side-by-side buyer comparison!)
-        val p5 = db.propertyDao().insertProperty(
-            PropertyEntity(
-                ownerId = owner2Id,
-                title = "Modern 3BHK Park-Facing Flat in HSR Layout",
-                description = "East-facing Vastu compliant 3BHK with utility balcony, Cauvery water connection, and covered stilt parking. Direct owner sale with clean Khata.",
-                purpose = ListingPurpose.SALE.name,
-                propertyType = PropertyType.APARTMENT.name,
-                priceAmount = 16500000,
-                depositAmount = 0,
-                maintenanceAmount = 4200,
-                bhk = 3,
-                bathrooms = 3,
-                areaSqft = 1720,
-                furnishing = FurnishingType.SEMI_FURNISHED.name,
-                tenantPreference = TenantPreference.ANY.name,
-                availabilityDate = "Ready to Move",
-                city = "Bengaluru",
-                locality = "HSR Layout",
-                address = "27th Main Road, Sector 1, HSR Layout, Bengaluru",
-                latitude = 12.9121,
-                longitude = 77.6446,
-                status = PropertyStatus.APPROVED.name,
-                verifiedBadge = true,
-                reviewedByAdminId = adminId,
-                reviewedByAdminName = "Vikram Rao (Admin)",
-                reviewedAt = now - 2 * day,
-                createdAt = now - 3 * day,
-                updatedAt = now - 2 * day
-            )
-        )
-        db.propertyDao().insertImages(
-            listOf(PropertyImageEntity(propertyId = p5, imageRef = "drawable:apartment", isCover = true, sortOrder = 0))
-        )
-        db.propertyDao().insertAmenities(
-            listOf("Covered Parking", "Lift", "Power Backup", "24/7 Security", "Gated Society")
-                .map { PropertyAmenityEntity(propertyId = p5, amenityName = it) }
-        )
-
-        // 6. PENDING_APPROVAL (waiting in Admin Queue — hidden from Tenant/Buyer!)
         val p6 = db.propertyDao().insertProperty(
             PropertyEntity(
                 ownerId = ownerId,
@@ -360,7 +392,6 @@ object DatabaseSeeder {
                 propertyType = PropertyType.APARTMENT.name,
                 priceAmount = 34000,
                 depositAmount = 120000,
-                maintenanceAmount = 2500,
                 bhk = 2,
                 bathrooms = 2,
                 areaSqft = 1180,
@@ -372,6 +403,8 @@ object DatabaseSeeder {
                 address = "11th Main, 4th Block, Jayanagar, Bengaluru",
                 latitude = 12.9279,
                 longitude = 77.5838,
+                geofenceRadiusMeters = 50.0,
+                locationVerified = false,
                 status = PropertyStatus.PENDING_APPROVAL.name,
                 verifiedBadge = false,
                 createdAt = now - 8 * 3600_000L,
@@ -380,16 +413,17 @@ object DatabaseSeeder {
         )
         db.propertyDao().insertImages(
             listOf(
-                PropertyImageEntity(propertyId = p6, imageRef = "drawable:studio", isCover = true, sortOrder = 0),
-                PropertyImageEntity(propertyId = p6, imageRef = "drawable:apartment", isCover = false, sortOrder = 1)
+                PropertyImageEntity(
+                    propertyId = p6,
+                    uploaderId = ownerId,
+                    imageRef = "drawable:studio",
+                    isCover = true,
+                    sortOrder = 0,
+                    verificationStatus = PhotoVerificationStatus.UNVERIFIED.name
+                )
             )
         )
-        db.propertyDao().insertAmenities(
-            listOf("Covered Parking", "Lift", "24/7 Security", "Balcony")
-                .map { PropertyAmenityEntity(propertyId = p6, amenityName = it) }
-        )
 
-        // 7. PENDING_APPROVAL Near-Duplicate Candidate (demonstrates Admin Duplicate Detection!)
         val p7 = db.propertyDao().insertProperty(
             PropertyEntity(
                 ownerId = owner2Id,
@@ -399,7 +433,6 @@ object DatabaseSeeder {
                 propertyType = PropertyType.APARTMENT.name,
                 priceAmount = 55000,
                 depositAmount = 200000,
-                maintenanceAmount = 4500,
                 bhk = 3,
                 bathrooms = 3,
                 areaSqft = 1660,
@@ -411,6 +444,8 @@ object DatabaseSeeder {
                 address = "100 Feet Road, HAL 2nd Stage, Indiranagar, Bengaluru",
                 latitude = 12.9789,
                 longitude = 77.6412,
+                geofenceRadiusMeters = 50.0,
+                locationVerified = false,
                 status = PropertyStatus.PENDING_APPROVAL.name,
                 verifiedBadge = false,
                 createdAt = now - 3 * 3600_000L,
@@ -418,75 +453,105 @@ object DatabaseSeeder {
             )
         )
         db.propertyDao().insertImages(
-            listOf(PropertyImageEntity(propertyId = p7, imageRef = "drawable:apartment", isCover = true, sortOrder = 0))
-        )
-        db.propertyDao().insertAmenities(
-            listOf("Covered Parking", "Lift", "Power Backup")
-                .map { PropertyAmenityEntity(propertyId = p7, amenityName = it) }
+            listOf(PropertyImageEntity(propertyId = p7, uploaderId = owner2Id, imageRef = "drawable:apartment", isCover = true, sortOrder = 0))
         )
 
-        // 8. REJECTED Listing (with audit reason)
-        val p8 = db.propertyDao().insertProperty(
-            PropertyEntity(
-                ownerId = ownerId,
-                title = "Commercial Office Floor on MG Road",
-                description = "Furnished office suite with reception and conference room.",
-                purpose = ListingPurpose.RENT.name,
-                propertyType = PropertyType.COMMERCIAL.name,
-                priceAmount = 140000,
-                depositAmount = 800000,
-                maintenanceAmount = 15000,
-                bhk = 1,
-                bathrooms = 2,
-                areaSqft = 2400,
-                furnishing = FurnishingType.FULLY_FURNISHED.name,
-                tenantPreference = TenantPreference.ANY.name,
-                availabilityDate = "Immediate",
-                city = "Bengaluru",
-                locality = "MG Road",
-                address = "Church Street Cross, MG Road, Bengaluru",
-                latitude = 12.9756,
-                longitude = 77.6066,
-                status = PropertyStatus.REJECTED.name,
-                verifiedBadge = false,
-                rejectionReason = "Uploaded photos do not match commercial floor plan and ownership proof is incomplete. Please update photos and resubmit.",
-                reviewedByAdminId = adminId,
-                reviewedByAdminName = "Vikram Rao (Admin)",
-                reviewedAt = now - 2 * day,
-                createdAt = now - 3 * day,
-                updatedAt = now - 2 * day
+        // Seed GPS Verification Logs, Location History, and Legal Documents
+        db.verificationDao().insertLocationHistory(
+            PropertyLocationHistoryEntity(
+                propertyId = p1,
+                changedByUserId = ownerId,
+                changedByName = "Rajesh Kulkarni",
+                previousLat = null,
+                previousLng = null,
+                newLat = 12.9784,
+                newLng = 77.6408,
+                geofenceRadiusMeters = 50.0,
+                note = "Initial registered property coordinates (50m geofence).",
+                createdAt = now - 6 * day
             )
         )
-        db.propertyDao().insertImages(
-            listOf(PropertyImageEntity(propertyId = p8, imageRef = "drawable:penthouse", isCover = true, sortOrder = 0))
+        db.verificationDao().insertGpsLog(
+            GpsVerificationLogEntity(
+                propertyId = p1,
+                userId = ownerId,
+                userName = "Rajesh Kulkarni",
+                registeredLat = 12.9784,
+                registeredLng = 77.6408,
+                capturedLat = 12.97845,
+                capturedLng = 77.64084,
+                distanceMeters = 7.1,
+                geofenceRadiusMeters = 50.0,
+                accuracyMeters = 8.4f,
+                accuracyThresholdMeters = 20.0f,
+                isMockDetected = false,
+                result = GpsVerificationResult.VERIFIED.name,
+                reason = "Live camera capture verified 7.1m from registered coordinates (accuracy ±8.4m).",
+                createdAt = now - 6 * day
+            )
+        )
+        db.verificationDao().insertGpsLog(
+            GpsVerificationLogEntity(
+                propertyId = p6,
+                userId = ownerId,
+                userName = "Rajesh Kulkarni",
+                registeredLat = 12.9279,
+                registeredLng = 77.5838,
+                capturedLat = 12.9301,
+                capturedLng = 77.5852,
+                distanceMeters = 287.4,
+                geofenceRadiusMeters = 50.0,
+                accuracyMeters = 12.0f,
+                accuracyThresholdMeters = 20.0f,
+                isMockDetected = false,
+                result = GpsVerificationResult.REJECTED_OUTSIDE_GEOFENCE.name,
+                reason = "Outside property geofence: 287.4m away (permitted radius: 50m). Upload blocked.",
+                createdAt = now - 7 * 3600_000L
+            )
+        )
+        db.verificationDao().insertDocument(
+            PropertyDocumentEntity(
+                propertyId = p1,
+                uploaderId = ownerId,
+                documentType = DocumentType.OWNERSHIP_DEED.name,
+                fileName = "indiranagar_sale_deed_2022.pdf",
+                mimeType = "application/pdf",
+                fileSizeBytes = 1_420_000L,
+                documentUri = "secure://docs/p1_sale_deed.pdf",
+                verificationStatus = DocumentVerificationStatus.APPROVED.name,
+                reviewedByAdminName = "Vikram Rao (Admin)",
+                reviewNote = "Owner name matches Khata extract.",
+                createdAt = now - 6 * day
+            )
+        )
+        db.verificationDao().insertDocument(
+            PropertyDocumentEntity(
+                propertyId = p6,
+                uploaderId = ownerId,
+                documentType = DocumentType.PROPERTY_REGISTRATION.name,
+                fileName = "jayanagar_khata_certificate.pdf",
+                mimeType = "application/pdf",
+                fileSizeBytes = 980_000L,
+                documentUri = "secure://docs/p6_khata.pdf",
+                verificationStatus = DocumentVerificationStatus.PENDING.name,
+                createdAt = now - 8 * 3600_000L
+            )
         )
 
         // Seed Favourites, Enquiries, Visits, Approval History, Notifications, Reports, Logs, Settings
         db.interactionDao().insertFavourite(FavouriteEntity(userId = tenantId, propertyId = p1))
         db.interactionDao().insertFavourite(FavouriteEntity(userId = buyerId, propertyId = p3))
-
         db.interactionDao().insertEnquiry(
             EnquiryEntity(
                 propertyId = p1,
                 senderId = tenantId,
                 ownerId = ownerId,
-                message = "Hi Rajesh, is the 3BHK available for a family of 3 starting next month? Is covered EV charging installed?",
-                ownerReply = "Yes Aarav! EV 15A point is installed in slot B-14. Feel free to schedule a visit this weekend.",
+                message = "Hi Rajesh, is the 3BHK available for a family of 3 starting next month?",
+                ownerReply = "Yes Aarav! EV 15A point is installed in slot B-14. Feel free to schedule a visit.",
                 status = EnquiryStatus.REPLIED.name,
                 createdAt = now - 2 * day
             )
         )
-        db.interactionDao().insertEnquiry(
-            EnquiryEntity(
-                propertyId = p3,
-                senderId = buyerId,
-                ownerId = ownerId,
-                message = "Hello, I am interested in the Whitefield Courtyard Villa. Are original RERA and Khata papers ready for bank loan processing?",
-                status = EnquiryStatus.OPEN.name,
-                createdAt = now - 6 * 3600_000L
-            )
-        )
-
         db.interactionDao().insertVisit(
             VisitScheduleEntity(
                 propertyId = p1,
@@ -494,13 +559,11 @@ object DatabaseSeeder {
                 ownerId = ownerId,
                 visitDate = "Sat, 14 Dec",
                 timeSlot = "11:00 AM - 12:00 PM",
-                notes = "Bringing spouse to inspect kitchen and parking slot.",
+                notes = "Inspecting kitchen and EV parking.",
                 status = VisitStatus.CONFIRMED.name,
                 createdAt = now - day
             )
         )
-
-        // Approval History records
         db.adminDao().insertApprovalHistory(
             ApprovalHistoryEntity(
                 propertyId = p1,
@@ -508,103 +571,30 @@ object DatabaseSeeder {
                 adminName = "Vikram Rao (Admin)",
                 previousStatus = PropertyStatus.PENDING_APPROVAL.name,
                 newStatus = PropertyStatus.APPROVED.name,
-                decisionNote = "Photos, locality coordinates, and owner phone verified. Cleared for public release.",
+                decisionNote = "GPS photos verified within 7.1m, ownership deed approved.",
                 createdAt = now - 5 * day
-            )
-        )
-        db.adminDao().insertApprovalHistory(
-            ApprovalHistoryEntity(
-                propertyId = p6,
-                adminId = null,
-                adminName = "System Workflow",
-                previousStatus = "DRAFT",
-                newStatus = PropertyStatus.PENDING_APPROVAL.name,
-                decisionNote = "Owner submitted property listing. Automatically queued for mandatory admin approval.",
-                createdAt = now - 8 * 3600_000L
-            )
-        )
-        db.adminDao().insertApprovalHistory(
-            ApprovalHistoryEntity(
-                propertyId = p8,
-                adminId = adminId,
-                adminName = "Vikram Rao (Admin)",
-                previousStatus = PropertyStatus.PENDING_APPROVAL.name,
-                newStatus = PropertyStatus.REJECTED.name,
-                decisionNote = "Uploaded photos do not match commercial floor plan and ownership proof is incomplete.",
-                createdAt = now - 2 * day
-            )
-        )
-
-        // Notifications
-        db.interactionDao().insertNotification(
-            NotificationEntity(
-                userId = ownerId,
-                title = "Property Approved & Live",
-                body = "Your listing 'Sunlit 3BHK Corner Residence in Indiranagar' passed verification and is now visible to Tenants.",
-                type = NotificationType.APPROVAL.name,
-                relatedPropertyId = p1,
-                isRead = true,
-                createdAt = now - 5 * day
-            )
-        )
-        db.interactionDao().insertNotification(
-            NotificationEntity(
-                userId = ownerId,
-                title = "Listing Rejected — Action Required",
-                body = "'Commercial Office Floor on MG Road' was rejected: Uploaded photos do not match commercial floor plan.",
-                type = NotificationType.REJECTION.name,
-                relatedPropertyId = p8,
-                isRead = false,
-                createdAt = now - 2 * day
-            )
-        )
-        db.interactionDao().insertNotification(
-            NotificationEntity(
-                userId = ownerId,
-                title = "New Buyer Enquiry",
-                body = "Priya Nair sent an enquiry regarding Architectural 4BHK Courtyard Villa in Whitefield.",
-                type = NotificationType.ENQUIRY.name,
-                relatedPropertyId = p3,
-                isRead = false,
-                createdAt = now - 6 * 3600_000L
-            )
-        )
-        db.interactionDao().insertNotification(
-            NotificationEntity(
-                userId = tenantId,
-                title = "Visit Confirmed",
-                body = "Rajesh Kulkarni confirmed your visit for Sunlit 3BHK Corner Residence on Sat, 14 Dec (11:00 AM).",
-                type = NotificationType.VISIT.name,
-                relatedPropertyId = p1,
-                isRead = false,
-                createdAt = now - day
             )
         )
         db.interactionDao().insertNotification(
             NotificationEntity(
                 userId = adminId,
-                title = "2 Properties Awaiting Approval",
-                body = "New owner submissions in Jayanagar and Indiranagar (potential duplicate flagged) require review.",
+                title = "2 Properties Pending Verification",
+                body = "Review Jayanagar (GPS retry needed) and Indiranagar (possible duplicate).",
                 type = NotificationType.SYSTEM.name,
-                relatedPropertyId = p7,
-                isRead = false,
+                relatedPropertyId = p6,
                 createdAt = now - 3 * 3600_000L
             )
         )
-
-        // Open Reported Property for Admin Moderation
         db.adminDao().insertReport(
             PropertyReportEntity(
                 propertyId = p2,
                 reporterId = tenantId,
                 reasonCategory = "Deposit Discrepancy",
-                details = "Listing states Rs. 80,000 deposit, wanted admin to double-check maintenance inclusions.",
+                details = "Requested admin review of maintenance fee disclosure.",
                 status = ReportStatus.OPEN.name,
                 createdAt = now - 12 * 3600_000L
             )
         )
-
-        // Admin Activity Logs
         db.adminDao().insertActivityLog(
             AdminActivityLogEntity(
                 adminId = adminId,
@@ -612,26 +602,16 @@ object DatabaseSeeder {
                 actionType = "APPROVE_PROPERTY",
                 targetType = "PROPERTY",
                 targetId = p1,
-                summary = "Approved 'Sunlit 3BHK Corner Residence in Indiranagar' for public Rent catalog.",
+                summary = "Approved 'Sunlit 3BHK Corner Residence in Indiranagar' after GPS & document verification.",
                 createdAt = now - 5 * day
             )
         )
-        db.adminDao().insertActivityLog(
-            AdminActivityLogEntity(
-                adminId = adminId,
-                adminName = "Vikram Rao (Admin)",
-                actionType = "REJECT_PROPERTY",
-                targetType = "PROPERTY",
-                targetId = p8,
-                summary = "Rejected 'Commercial Office Floor on MG Road' — mismatched photos and incomplete verification.",
-                createdAt = now - 2 * day
-            )
-        )
 
-        // System Settings
         db.adminDao().upsertSetting(SystemSettingEntity(KEY_EXPIRY_DAYS, "90"))
         db.adminDao().upsertSetting(SystemSettingEntity(KEY_DUPLICATE_RADIUS_M, "250"))
         db.adminDao().upsertSetting(SystemSettingEntity(KEY_REAPPROVAL_ON_EDIT, "true"))
-        db.adminDao().upsertSetting(SystemSettingEntity(KEY_BACKEND_URL, "https://api.outbroker.up.railway.app/api/v1"))
+        db.adminDao().upsertSetting(SystemSettingEntity(KEY_GEOFENCE_RADIUS_M, "50"))
+        db.adminDao().upsertSetting(SystemSettingEntity(KEY_GPS_ACCURACY_THRESHOLD_M, "20"))
+        db.adminDao().upsertSetting(SystemSettingEntity(KEY_BACKEND_URL, "http://10.0.2.2:8080/api/v1/"))
     }
 }

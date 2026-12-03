@@ -50,7 +50,7 @@ data class PropertyEntity(
     val description: String,
     val purpose: String, // RENT or SALE
     @ColumnInfo(name = "property_type") val propertyType: String,
-    @ColumnInfo(name = "price_amount") val priceAmount: Long, // Monthly rent or Sale price in INR
+    @ColumnInfo(name = "price_amount") val priceAmount: Long,
     @ColumnInfo(name = "deposit_amount") val depositAmount: Long = 0,
     @ColumnInfo(name = "maintenance_amount") val maintenanceAmount: Long = 0,
     val bhk: Int,
@@ -64,6 +64,9 @@ data class PropertyEntity(
     val address: String,
     val latitude: Double,
     val longitude: Double,
+    @ColumnInfo(name = "geofence_radius_meters") val geofenceRadiusMeters: Double = 50.0,
+    @ColumnInfo(name = "location_verified") val locationVerified: Boolean = false,
+    @ColumnInfo(name = "ownership_info") val ownershipInfo: String = "Direct Freehold Owner",
     val status: String = PropertyStatus.PENDING_APPROVAL.name,
     @ColumnInfo(name = "verified_badge") val verifiedBadge: Boolean = false,
     @ColumnInfo(name = "rejection_reason") val rejectionReason: String? = null,
@@ -91,15 +94,122 @@ data class PropertyEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["property_id"])]
+    indices = [Index(value = ["property_id"]), Index(value = ["capture_nonce"])]
 )
 data class PropertyImageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     @ColumnInfo(name = "property_id") val propertyId: Long,
-    @ColumnInfo(name = "image_ref") val imageRef: String, // "drawable:apartment" or "content://..."
+    @ColumnInfo(name = "uploader_id") val uploaderId: Long = 0,
+    @ColumnInfo(name = "image_ref") val imageRef: String,
     @ColumnInfo(name = "is_cover") val isCover: Boolean = false,
-    @ColumnInfo(name = "sort_order") val sortOrder: Int = 0
+    @ColumnInfo(name = "sort_order") val sortOrder: Int = 0,
+    @ColumnInfo(name = "captured_lat") val capturedLat: Double? = null,
+    @ColumnInfo(name = "captured_lng") val capturedLng: Double? = null,
+    @ColumnInfo(name = "gps_accuracy_meters") val gpsAccuracyMeters: Float? = null,
+    @ColumnInfo(name = "distance_meters") val distanceMeters: Double? = null,
+    @ColumnInfo(name = "is_mock_location") val isMockLocation: Boolean = false,
+    @ColumnInfo(name = "capture_nonce") val captureNonce: String? = null,
+    @ColumnInfo(name = "verification_status") val verificationStatus: String = PhotoVerificationStatus.UNVERIFIED.name,
+    @ColumnInfo(name = "captured_at") val capturedAt: Long = System.currentTimeMillis()
+) {
+    val verificationEnum: PhotoVerificationStatus
+        get() = runCatching { PhotoVerificationStatus.valueOf(verificationStatus) }
+            .getOrDefault(PhotoVerificationStatus.UNVERIFIED)
+}
+
+@Entity(
+    tableName = "gps_verification_logs",
+    foreignKeys = [
+        ForeignKey(
+            entity = PropertyEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["property_id"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["property_id"]), Index(value = ["user_id"]), Index(value = ["created_at"])]
 )
+data class GpsVerificationLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "property_id") val propertyId: Long,
+    @ColumnInfo(name = "user_id") val userId: Long,
+    @ColumnInfo(name = "user_name") val userName: String,
+    @ColumnInfo(name = "registered_lat") val registeredLat: Double,
+    @ColumnInfo(name = "registered_lng") val registeredLng: Double,
+    @ColumnInfo(name = "captured_lat") val capturedLat: Double?,
+    @ColumnInfo(name = "captured_lng") val capturedLng: Double?,
+    @ColumnInfo(name = "distance_meters") val distanceMeters: Double?,
+    @ColumnInfo(name = "geofence_radius_meters") val geofenceRadiusMeters: Double,
+    @ColumnInfo(name = "accuracy_meters") val accuracyMeters: Float?,
+    @ColumnInfo(name = "accuracy_threshold_meters") val accuracyThresholdMeters: Float,
+    @ColumnInfo(name = "is_mock_detected") val isMockDetected: Boolean = false,
+    val result: String, // GpsVerificationResult.name
+    val reason: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
+) {
+    val resultEnum: GpsVerificationResult
+        get() = runCatching { GpsVerificationResult.valueOf(result) }
+            .getOrDefault(GpsVerificationResult.REJECTED_OUTSIDE_GEOFENCE)
+}
+
+@Entity(
+    tableName = "property_location_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = PropertyEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["property_id"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["property_id"])]
+)
+data class PropertyLocationHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "property_id") val propertyId: Long,
+    @ColumnInfo(name = "changed_by_user_id") val changedByUserId: Long,
+    @ColumnInfo(name = "changed_by_name") val changedByName: String,
+    @ColumnInfo(name = "previous_lat") val previousLat: Double?,
+    @ColumnInfo(name = "previous_lng") val previousLng: Double?,
+    @ColumnInfo(name = "new_lat") val newLat: Double,
+    @ColumnInfo(name = "new_lng") val newLng: Double,
+    @ColumnInfo(name = "geofence_radius_meters") val geofenceRadiusMeters: Double,
+    val note: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "property_documents",
+    foreignKeys = [
+        ForeignKey(
+            entity = PropertyEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["property_id"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["property_id"]), Index(value = ["verification_status"])]
+)
+data class PropertyDocumentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "property_id") val propertyId: Long,
+    @ColumnInfo(name = "uploader_id") val uploaderId: Long,
+    @ColumnInfo(name = "document_type") val documentType: String, // DocumentType.name
+    @ColumnInfo(name = "file_name") val fileName: String,
+    @ColumnInfo(name = "mime_type") val mimeType: String,
+    @ColumnInfo(name = "file_size_bytes") val fileSizeBytes: Long,
+    @ColumnInfo(name = "document_uri") val documentUri: String,
+    @ColumnInfo(name = "verification_status") val verificationStatus: String = DocumentVerificationStatus.PENDING.name,
+    @ColumnInfo(name = "reviewed_by_admin_name") val reviewedByAdminName: String? = null,
+    @ColumnInfo(name = "review_note") val reviewNote: String? = null,
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
+) {
+    val typeEnum: DocumentType
+        get() = runCatching { DocumentType.valueOf(documentType) }.getOrDefault(DocumentType.OWNERSHIP_DEED)
+    val statusEnum: DocumentVerificationStatus
+        get() = runCatching { DocumentVerificationStatus.valueOf(verificationStatus) }
+            .getOrDefault(DocumentVerificationStatus.PENDING)
+}
 
 @Entity(
     tableName = "property_amenities",
@@ -269,7 +379,8 @@ data class PropertyFull(
     val ownerPhone: String,
     val ownerEmail: String,
     val isFavourited: Boolean = false,
-    val distanceKm: Double? = null
+    val distanceKm: Double? = null,
+    val verifiedPhotoCount: Int = images.count { it.verificationEnum == PhotoVerificationStatus.VERIFIED }
 )
 
 data class SearchFilter(
@@ -332,5 +443,8 @@ data class AdminAnalytics(
     val openReports: Int = 0,
     val totalEnquiries: Int = 0,
     val totalVisits: Int = 0,
+    val verifiedGpsLogs: Int = 0,
+    val rejectedGpsLogs: Int = 0,
+    val pendingDocuments: Int = 0,
     val cityCounts: Map<String, Int> = emptyMap()
 )

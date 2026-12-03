@@ -21,7 +21,7 @@ enum class PropertyType(val label: String) {
     APARTMENT("Apartment"),
     VILLA("Villa"),
     INDEPENDENT_HOUSE("Independent House"),
-    PLOT("Residential Plot"),
+    PLOT("Land / Plot"),
     COMMERCIAL("Commercial")
 }
 
@@ -38,12 +38,45 @@ enum class TenantPreference(val label: String) {
 }
 
 enum class PropertyStatus(val label: String) {
+    DRAFT("Draft"),
+    PENDING_LOCATION_VERIFICATION("Pending GPS Check"),
     PENDING_APPROVAL("Pending Approval"),
+    RESUBMITTED("Resubmitted"),
     APPROVED("Approved"),
     CHANGES_REQUESTED("Changes Requested"),
     REJECTED("Rejected"),
+    SUSPENDED("Suspended"),
+    SOLD_RENTED("Sold / Rented"),
     DEACTIVATED("Deactivated"),
     EXPIRED("Expired")
+}
+
+enum class PhotoVerificationStatus(val label: String) {
+    VERIFIED("GPS Verified"),
+    UNVERIFIED("Unverified"),
+    REJECTED("Rejected")
+}
+
+enum class GpsVerificationResult(val label: String) {
+    VERIFIED("Verified Inside Geofence"),
+    REJECTED_OUTSIDE_GEOFENCE("Outside Geofence"),
+    REJECTED_POOR_ACCURACY("Low GPS Accuracy"),
+    REJECTED_MOCK_GPS("Mock GPS Detected"),
+    REJECTED_PERMISSION_DENIED("GPS Permission Denied"),
+    REJECTED_SUSPICIOUS_JUMP("Suspicious Location Jump"),
+    REJECTED_REUSED_PHOTO("Reused Photo Rejected")
+}
+
+enum class DocumentType(val label: String) {
+    OWNERSHIP_DEED("Ownership Deed"),
+    PROPERTY_REGISTRATION("Property Registration"),
+    SUPPORTING_LEGAL("Supporting Legal Doc")
+}
+
+enum class DocumentVerificationStatus(val label: String) {
+    PENDING("Pending Review"),
+    APPROVED("Verified"),
+    REJECTED("Rejected")
 }
 
 enum class EnquiryStatus(val label: String) {
@@ -69,6 +102,8 @@ enum class NotificationType {
     APPROVAL,
     REJECTION,
     CHANGES_REQUESTED,
+    GPS_VERIFICATION,
+    DOCUMENT_VERIFICATION,
     ENQUIRY,
     VISIT,
     REPORT,

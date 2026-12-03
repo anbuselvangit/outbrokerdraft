@@ -10,12 +10,18 @@ import com.example.data.model.AdminActivityLogEntity
 import com.example.data.model.AdminAnalytics
 import com.example.data.model.AdminSection
 import com.example.data.model.ApprovalHistoryEntity
+import com.example.data.model.DocumentType
+import com.example.data.model.DocumentVerificationStatus
 import com.example.data.model.DuplicateMatch
 import com.example.data.model.EnquiryWithDetails
+import com.example.data.model.GpsVerificationLogEntity
+import com.example.data.model.GpsVerificationResult
 import com.example.data.model.ListingPurpose
 import com.example.data.model.NotificationEntity
+import com.example.data.model.PropertyDocumentEntity
 import com.example.data.model.PropertyEntity
 import com.example.data.model.PropertyFull
+import com.example.data.model.PropertyLocationHistoryEntity
 import com.example.data.model.PropertyReportEntity
 import com.example.data.model.PropertyStatus
 import com.example.data.model.ReportStatus
@@ -29,6 +35,8 @@ import com.example.data.model.UserStatus
 import com.example.data.model.VisitStatus
 import com.example.data.model.VisitWithDetails
 import com.example.data.remote.NetworkModule
+import com.example.data.repository.DeviceGpsReading
+import com.example.data.repository.GeofenceEvaluation
 import com.example.data.repository.OutbrokerRepository
 import com.example.data.repository.SecurityUtils
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -88,6 +96,9 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _backendHealthStatus = MutableStateFlow<String?>(null)
     val backendHealthStatus: StateFlow<String?> = _backendHealthStatus.asStateFlow()
+
+    private val _lastGpsEvaluation = MutableStateFlow<GeofenceEvaluation?>(null)
+    val lastGpsEvaluation: StateFlow<GeofenceEvaluation?> = _lastGpsEvaluation.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -216,6 +227,25 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
     val approvalHistoryList: StateFlow<List<ApprovalHistoryEntity>> = repository.allApprovalHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val gpsLogs: StateFlow<List<GpsVerificationLogEntity>> = repository.allGpsLogsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val locationHistory: StateFlow<List<PropertyLocationHistoryEntity>> = repository.allLocationHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val propertyDocuments: StateFlow<List<PropertyDocumentEntity>> = combine(
+        currentUser,
+        repository.allDocumentsFlow,
+        allHydratedProperties
+    ) { user, docs, props ->
+        if (user == null) emptyList()
+        else if (user.roleEnum == UserRole.ADMIN) docs
+        else {
+            val ownedIds = props.filter { it.property.ownerId == user.id }.map { it.property.id }.toSet()
+            docs.filter { ownedIds.contains(it.propertyId) }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val adminActivityLogs: StateFlow<List<AdminActivityLogEntity>> = repository.activityLogsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -285,15 +315,21 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
         allUsers,
         allHydratedProperties,
         repository.allReportsFlow,
-        repository.allEnquiriesFlow,
-        repository.allVisitsFlow
-    ) { users, props, reports, enquiries, visits ->
+        combine(repository.allEnquiriesFlow, repository.allVisitsFlow) { e, v -> e to v },
+        combine(repository.allGpsLogsFlow, repository.allDocumentsFlow) { g, d -> g to d }
+    ) { users, props, reports, ev, gd ->
+        val (enquiries, visits) = ev
+        val (logs, docs) = gd
         AdminAnalytics(
             totalUsers = users.size,
             activeUsers = users.count { it.statusEnum == UserStatus.ACTIVE },
             suspendedUsers = users.count { it.statusEnum == UserStatus.SUSPENDED },
             totalProperties = props.size,
-            pendingProperties = props.count { it.property.statusEnum == PropertyStatus.PENDING_APPROVAL },
+            pendingProperties = props.count {
+                it.property.statusEnum == PropertyStatus.PENDING_APPROVAL ||
+                    it.property.statusEnum == PropertyStatus.RESUBMITTED ||
+                    it.property.statusEnum == PropertyStatus.PENDING_LOCATION_VERIFICATION
+            },
             changesRequestedProperties = props.count { it.property.statusEnum == PropertyStatus.CHANGES_REQUESTED },
             approvedProperties = props.count { it.property.statusEnum == PropertyStatus.APPROVED },
             rejectedProperties = props.count { it.property.statusEnum == PropertyStatus.REJECTED },
@@ -302,6 +338,9 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
             openReports = reports.count { it.status == ReportStatus.OPEN.name },
             totalEnquiries = enquiries.size,
             totalVisits = visits.size,
+            verifiedGpsLogs = logs.count { it.resultEnum == GpsVerificationResult.VERIFIED },
+            rejectedGpsLogs = logs.count { it.resultEnum != GpsVerificationResult.VERIFIED },
+            pendingDocuments = docs.count { it.statusEnum == DocumentVerificationStatus.PENDING },
             cityCounts = props.groupingBy { it.property.city }.eachCount()
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AdminAnalytics())
@@ -425,11 +464,24 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun resetPassword(email: String, newPassword: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            repository.resetPassword(email, newPassword).fold(
+                onSuccess = {
+                    emitMessage("Password updated securely. You can now sign in.")
+                    onSuccess()
+                },
+                onFailure = { onError(it.message ?: "Could not reset password.") }
+            )
+        }
+    }
+
     fun logout() {
         viewModelScope.launch {
             repository.logout()
             _comparePropertyIds.value = emptySet()
             _searchFilter.value = SearchFilter()
+            _lastGpsEvaluation.value = null
             emitMessage("Signed out securely. Your data remains saved in the database.")
         }
     }
@@ -530,13 +582,19 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
         draft: PropertyEntity,
         imageRefs: List<String>,
         amenities: List<String>,
+        saveAsDraft: Boolean = false,
         onSuccess: () -> Unit
     ) {
         val user = currentUser.value ?: return
         viewModelScope.launch {
-            repository.submitNewProperty(user, draft, imageRefs, amenities).fold(
+            repository.submitNewProperty(user, draft, imageRefs, amenities, saveAsDraft).fold(
                 onSuccess = {
-                    emitMessage("Submitted! Status set to PENDING_APPROVAL awaiting Admin review.")
+                    val msg = if (saveAsDraft) {
+                        "Saved as DRAFT. Complete GPS photo verification and submit when ready."
+                    } else {
+                        "Submitted! Status set to PENDING_APPROVAL awaiting Admin review."
+                    }
+                    emitMessage(msg)
                     onSuccess()
                 },
                 onFailure = { emitMessage(it.message ?: "Submission failed") }
@@ -548,14 +606,15 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
         updated: PropertyEntity,
         imageRefs: List<String>,
         amenities: List<String>,
+        submitFromDraft: Boolean = false,
         onSuccess: () -> Unit
     ) {
         val user = currentUser.value ?: return
         viewModelScope.launch {
-            repository.editProperty(user, updated, imageRefs, amenities).fold(
+            repository.editProperty(user, updated, imageRefs, amenities, submitFromDraft).fold(
                 onSuccess = { reapprovalTriggered ->
                     val msg = if (reapprovalTriggered) {
-                        "Listing updated & moved to PENDING_APPROVAL for mandatory Admin re-verification."
+                        "Listing updated & queued for mandatory Admin verification."
                     } else {
                         "Listing details updated."
                     }
@@ -563,6 +622,79 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
                     onSuccess()
                 },
                 onFailure = { emitMessage(it.message ?: "Update failed") }
+            )
+        }
+    }
+
+    fun clearLastGpsEvaluation() {
+        _lastGpsEvaluation.value = null
+    }
+
+    fun verifyLiveGpsOnly(
+        propertyId: Long,
+        permissionGranted: Boolean,
+        reading: DeviceGpsReading?
+    ) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            val eval = repository.verifyAndSaveLivePropertyPhoto(
+                actor = user,
+                propertyId = propertyId,
+                imageRef = null,
+                captureNonce = null,
+                permissionGranted = permissionGranted,
+                gpsReading = reading
+            )
+            _lastGpsEvaluation.value = eval
+            emitMessage(eval.message)
+        }
+    }
+
+    fun verifyAndUploadLivePhoto(
+        propertyId: Long,
+        imageRef: String,
+        captureNonce: String,
+        permissionGranted: Boolean,
+        reading: DeviceGpsReading?
+    ) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            val eval = repository.verifyAndSaveLivePropertyPhoto(
+                actor = user,
+                propertyId = propertyId,
+                imageRef = imageRef,
+                captureNonce = captureNonce,
+                permissionGranted = permissionGranted,
+                gpsReading = reading
+            )
+            _lastGpsEvaluation.value = eval
+            emitMessage(eval.message)
+        }
+    }
+
+    fun uploadPropertyDocument(
+        propertyId: Long,
+        docType: DocumentType,
+        fileName: String,
+        mimeType: String,
+        fileSizeBytes: Long,
+        documentUri: String
+    ) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.uploadPropertyDocument(user, propertyId, docType, fileName, mimeType, fileSizeBytes, documentUri).fold(
+                onSuccess = { emitMessage("Document '$fileName' uploaded privately for Admin verification.") },
+                onFailure = { emitMessage(it.message ?: "Document upload failed") }
+            )
+        }
+    }
+
+    fun adminVerifyDocument(documentId: Long, decision: DocumentVerificationStatus, note: String) {
+        val admin = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.adminVerifyDocument(admin, documentId, decision, note).fold(
+                onSuccess = { emitMessage("Document marked ${decision.label}. Owner notified & audit logged.") },
+                onFailure = { emitMessage(it.message ?: "Document review failed") }
             )
         }
     }

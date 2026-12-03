@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -38,7 +39,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -53,18 +57,24 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.repository.GpsLocationService
+import kotlinx.coroutines.launch
+import java.util.Locale
 import com.example.data.model.EnquiryWithDetails
 import com.example.data.model.FurnishingType
 import com.example.data.model.ListingPurpose
@@ -104,14 +114,20 @@ fun OwnerMyPropertiesScreen(
     onAddNew: () -> Unit,
     onOpenProperty: (Long) -> Unit,
     onEditProperty: (PropertyFull) -> Unit,
+    onOpenVerification: (Long) -> Unit,
     onDeactivate: (Long) -> Unit,
     onDelete: (Long) -> Unit
 ) {
     var statusFilter by remember { mutableStateOf<PropertyStatus?>(null) }
+    var pendingDeleteId by remember { mutableStateOf<Long?>(null) }
     val filtered = if (statusFilter == null) properties else properties.filter { it.property.statusEnum == statusFilter }
 
     val approvedCount = properties.count { it.property.statusEnum == PropertyStatus.APPROVED }
-    val pendingCount = properties.count { it.property.statusEnum == PropertyStatus.PENDING_APPROVAL }
+    val pendingCount = properties.count {
+        it.property.statusEnum == PropertyStatus.PENDING_APPROVAL ||
+            it.property.statusEnum == PropertyStatus.RESUBMITTED ||
+            it.property.statusEnum == PropertyStatus.PENDING_LOCATION_VERIFICATION
+    }
     val rejectedCount = properties.count {
         it.property.statusEnum == PropertyStatus.REJECTED || it.property.statusEnum == PropertyStatus.CHANGES_REQUESTED
     }
@@ -124,7 +140,7 @@ fun OwnerMyPropertiesScreen(
         item {
             SectionHeaderRow(
                 title = "Owner Property Portfolio",
-                subtitle = "All submissions require Admin approval before public release",
+                subtitle = "GPS photo verification & Admin approval required before public release",
                 actionLabel = "+ Post Property",
                 onAction = onAddNew
             )
@@ -151,8 +167,10 @@ fun OwnerMyPropertiesScreen(
                     colors = FilterChipDefaults.filterChipColors(selectedContainerColor = OutbrokerRed, selectedLabelColor = PureWhite)
                 )
                 listOf(
+                    PropertyStatus.DRAFT,
                     PropertyStatus.APPROVED,
                     PropertyStatus.PENDING_APPROVAL,
+                    PropertyStatus.RESUBMITTED,
                     PropertyStatus.CHANGES_REQUESTED,
                     PropertyStatus.REJECTED
                 ).forEach { st ->
@@ -170,7 +188,7 @@ fun OwnerMyPropertiesScreen(
                 EmptyStatePanel(
                     icon = Icons.Filled.Apartment,
                     title = "No Listings in This Category",
-                    message = "Submit a property listing to begin Admin verification and connect directly with Tenants or Buyers.",
+                    message = "Submit a property listing to begin GPS verification and Admin review.",
                     ctaLabel = "Post New Property",
                     onCta = onAddNew
                 )
@@ -203,11 +221,23 @@ fun OwnerMyPropertiesScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Button(
+                            onClick = { onOpenVerification(item.property.id) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (item.property.locationVerified) StatusApprovedText else OutbrokerRed,
+                                contentColor = PureWhite
+                            ),
+                            modifier = Modifier.weight(1.25f).testTag("verify_prop_${item.property.id}")
+                        ) {
+                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (item.property.locationVerified) "GPS & Docs ✓" else "Verify GPS/Docs")
+                        }
                         OutlinedButton(
                             onClick = { onEditProperty(item) },
                             border = BorderStroke(1.dp, OutbrokerRed),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed),
-                            modifier = Modifier.weight(1f).testTag("edit_prop_${item.property.id}")
+                            modifier = Modifier.weight(0.9f).testTag("edit_prop_${item.property.id}")
                         ) {
                             Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -216,15 +246,16 @@ fun OwnerMyPropertiesScreen(
                         if (item.property.statusEnum == PropertyStatus.APPROVED) {
                             OutlinedButton(
                                 onClick = { onDeactivate(item.property.id) },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(0.95f)
                             ) {
-                                Text("Deactivate", color = InkSecondary)
+                                Text("Hide", color = InkSecondary)
                             }
                         }
                         OutlinedButton(
-                            onClick = { onDelete(item.property.id) },
+                            onClick = { pendingDeleteId = item.property.id },
                             border = BorderStroke(1.dp, BorderHairline),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRejectedText)
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRejectedText),
+                            modifier = Modifier.testTag("delete_prop_${item.property.id}")
                         ) {
                             Icon(Icons.Filled.Delete, contentDescription = "Delete property", modifier = Modifier.size(16.dp))
                         }
@@ -232,6 +263,34 @@ fun OwnerMyPropertiesScreen(
                 }
             }
         }
+    }
+
+    if (pendingDeleteId != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteId = null },
+            containerColor = PureWhite,
+            title = { Text("Delete Property Listing?", color = OutbrokerRedDark) },
+            text = {
+                Text(
+                    "This permanently removes the listing, images, and drafts from OUTBROKER. Are you sure you want to continue?",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDelete(pendingDeleteId!!)
+                        pendingDeleteId = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
+                    modifier = Modifier.testTag("confirm_delete_property_button")
+                ) { Text("Delete Permanently") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteId = null }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -241,11 +300,13 @@ fun OwnerPropertyFormScreen(
     editingProperty: PropertyFull?,
     ownerId: Long,
     onBack: () -> Unit,
-    onSubmitNew: (PropertyEntity, List<String>, List<String>, () -> Unit) -> Unit,
-    onSubmitEdit: (PropertyEntity, List<String>, List<String>, () -> Unit) -> Unit
+    onSubmitNew: (PropertyEntity, List<String>, List<String>, Boolean, () -> Unit) -> Unit,
+    onSubmitEdit: (PropertyEntity, List<String>, List<String>, Boolean, () -> Unit) -> Unit
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val existing = editingProperty?.property
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var description by remember { mutableStateOf(existing?.description ?: "") }
@@ -259,11 +320,14 @@ fun OwnerPropertyFormScreen(
     var furnishing by remember { mutableStateOf(existing?.furnishingEnum ?: FurnishingType.SEMI_FURNISHED) }
     var tenantPref by remember { mutableStateOf(existing?.tenantPrefEnum ?: TenantPreference.ANY) }
     var availability by remember { mutableStateOf(existing?.availabilityDate ?: "Immediate") }
+    var ownershipInfo by remember { mutableStateOf(existing?.ownershipInfo ?: "Freehold Direct Owner") }
     var city by remember { mutableStateOf(existing?.city ?: "Bengaluru") }
     var locality by remember { mutableStateOf(existing?.locality ?: "") }
     var address by remember { mutableStateOf(existing?.address ?: "") }
     var latText by remember { mutableStateOf(existing?.latitude?.toString() ?: "12.9716") }
     var lngText by remember { mutableStateOf(existing?.longitude?.toString() ?: "77.5946") }
+    var geofenceRadiusText by remember { mutableStateOf(existing?.geofenceRadiusMeters?.toInt()?.toString() ?: "50") }
+    var gpsStatusNote by remember { mutableStateOf<String?>(null) }
     var selectedAmenities by remember { mutableStateOf(editingProperty?.amenities?.toSet() ?: setOf("Covered Parking", "Lift", "24/7 Security")) }
     var imageRefs by remember {
         mutableStateOf(
@@ -271,6 +335,28 @@ fun OwnerPropertyFormScreen(
         )
     }
     var validationError by remember { mutableStateOf<String?>(null) }
+
+    fun fetchCurrentGpsIntoForm() {
+        scope.launch {
+            val reading = GpsLocationService.fetchLiveDeviceLocation(context)
+            if (reading != null) {
+                latText = String.format(Locale.US, "%.6f", reading.latitude)
+                lngText = String.format(Locale.US, "%.6f", reading.longitude)
+                gpsStatusNote = String.format(Locale.US, "Live GPS captured (±%.1fm accuracy).", reading.accuracyMeters)
+            } else {
+                gpsStatusNote = "Unable to acquire GPS fix. Ensure Location is enabled on device."
+            }
+        }
+    }
+
+    val gpsPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val ok = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (ok) fetchCurrentGpsIntoForm()
+        else gpsStatusNote = "Location permission denied. Enter coordinates manually or allow GPS."
+    }
 
     // Zero-permission Android Photo Picker (Google Play policy compliant)
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -451,8 +537,16 @@ fun OwnerPropertyFormScreen(
                 )
             }
 
-            // Section 3: Location & PostGIS Coordinates
-            FormCard("3. Location & Coordinates (PostGIS Ready)") {
+            // Section 3: Location, Ownership & Geofence Coordinates
+            FormCard("3. Location, Ownership & Geofence (PostGIS Ready)") {
+                OutlinedTextField(
+                    value = ownershipInfo,
+                    onValueChange = { ownershipInfo = it },
+                    label = { Text("Property Ownership Information") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = city,
@@ -494,6 +588,45 @@ fun OwnerPropertyFormScreen(
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = geofenceRadiusText,
+                        onValueChange = { geofenceRadiusText = it.filter { c -> c.isDigit() } },
+                        label = { Text("Geofence Radius (m)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            if (GpsLocationService.hasForegroundLocationPermission(context)) {
+                                fetchCurrentGpsIntoForm()
+                            } else {
+                                gpsPermLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            }
+                        },
+                        border = BorderStroke(1.dp, OutbrokerRed),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed),
+                        modifier = Modifier.weight(1f).height(52.dp).testTag("form_use_current_gps")
+                    ) {
+                        Icon(Icons.Filled.GpsFixed, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Use Live GPS")
+                    }
+                }
+                if (gpsStatusNote != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(gpsStatusNote!!, style = MaterialTheme.typography.labelSmall, color = InkSecondary)
                 }
             }
 
@@ -581,50 +714,83 @@ fun OwnerPropertyFormScreen(
                 }
             }
 
-            Button(
-                onClick = {
-                    val parsedPrice = priceText.toLongOrNull() ?: 0L
-                    val parsedArea = areaText.toIntOrNull() ?: 0
-                    val parsedLat = latText.toDoubleOrNull() ?: 12.9716
-                    val parsedLng = lngText.toDoubleOrNull() ?: 77.5946
-                    if (title.isBlank() || locality.isBlank() || parsedPrice <= 0L || parsedArea <= 50) {
-                        validationError = "Please enter a valid title, locality, positive price, and area (> 50 sq.ft.)."
-                        return@Button
-                    }
-                    val entity = PropertyEntity(
-                        id = existing?.id ?: 0L,
-                        ownerId = ownerId,
-                        title = title.trim(),
-                        description = description.trim().ifBlank { "Verified direct-owner ${bhk}BHK ${propertyType.label} in $locality, $city." },
-                        purpose = purpose.name,
-                        propertyType = propertyType.name,
-                        priceAmount = parsedPrice,
-                        depositAmount = if (purpose == ListingPurpose.RENT) (depositText.toLongOrNull() ?: 0L) else 0L,
-                        bhk = bhk,
-                        bathrooms = bathrooms,
-                        areaSqft = parsedArea,
-                        furnishing = furnishing.name,
-                        tenantPreference = tenantPref.name,
-                        availabilityDate = availability.ifBlank { "Immediate" },
-                        city = city.trim().ifBlank { "Bengaluru" },
-                        locality = locality.trim(),
-                        address = address.trim().ifBlank { "$locality, $city" },
-                        latitude = parsedLat,
-                        longitude = parsedLng
-                    )
-                    if (existing == null) {
-                        onSubmitNew(entity, imageRefs, selectedAmenities.toList(), onBack)
-                    } else {
-                        onSubmitEdit(entity, imageRefs, selectedAmenities.toList(), onBack)
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
-                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("submit_property_button")
-            ) {
-                Text(
-                    text = if (existing == null) "Submit Property for Admin Approval" else "Save Listing Changes",
-                    style = MaterialTheme.typography.titleSmall
+            fun buildEntityOrShowError(): PropertyEntity? {
+                val parsedPrice = priceText.toLongOrNull() ?: 0L
+                val parsedArea = areaText.toIntOrNull() ?: 0
+                val parsedLat = latText.toDoubleOrNull() ?: 12.9716
+                val parsedLng = lngText.toDoubleOrNull() ?: 77.5946
+                val parsedRadius = geofenceRadiusText.toDoubleOrNull()?.coerceIn(15.0, 500.0) ?: 50.0
+                if (title.isBlank() || locality.isBlank() || parsedPrice <= 0L || parsedArea <= 50) {
+                    validationError = "Please enter a valid title, locality, positive price, and area (> 50 sq.ft.)."
+                    return null
+                }
+                return PropertyEntity(
+                    id = existing?.id ?: 0L,
+                    ownerId = ownerId,
+                    title = title.trim(),
+                    description = description.trim().ifBlank { "Verified direct-owner ${bhk}BHK ${propertyType.label} in $locality, $city." },
+                    purpose = purpose.name,
+                    propertyType = propertyType.name,
+                    priceAmount = parsedPrice,
+                    depositAmount = if (purpose == ListingPurpose.RENT) (depositText.toLongOrNull() ?: 0L) else 0L,
+                    bhk = bhk,
+                    bathrooms = bathrooms,
+                    areaSqft = parsedArea,
+                    furnishing = furnishing.name,
+                    tenantPreference = tenantPref.name,
+                    availabilityDate = availability.ifBlank { "Immediate" },
+                    ownershipInfo = ownershipInfo.trim().ifBlank { "Freehold Direct Owner" },
+                    city = city.trim().ifBlank { "Bengaluru" },
+                    locality = locality.trim(),
+                    address = address.trim().ifBlank { "$locality, $city" },
+                    latitude = parsedLat,
+                    longitude = parsedLng,
+                    geofenceRadiusMeters = parsedRadius
                 )
+            }
+
+            if (existing == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            buildEntityOrShowError()?.let { entity ->
+                                onSubmitNew(entity, imageRefs, selectedAmenities.toList(), true, onBack)
+                            }
+                        },
+                        border = BorderStroke(1.dp, OutbrokerRed),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed),
+                        modifier = Modifier.weight(0.9f).height(52.dp).testTag("save_draft_property_button")
+                    ) {
+                        Text("Save Draft")
+                    }
+                    Button(
+                        onClick = {
+                            buildEntityOrShowError()?.let { entity ->
+                                onSubmitNew(entity, imageRefs, selectedAmenities.toList(), false, onBack)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
+                        modifier = Modifier.weight(1.3f).height(52.dp).testTag("submit_property_button")
+                    ) {
+                        Text("Submit for Approval", style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+            } else {
+                Button(
+                    onClick = {
+                        buildEntityOrShowError()?.let { entity ->
+                            val submitDraft = existing.statusEnum == PropertyStatus.DRAFT
+                            onSubmitEdit(entity, imageRefs, selectedAmenities.toList(), submitDraft, onBack)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
+                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("submit_property_button")
+                ) {
+                    Text(
+                        text = if (existing.statusEnum == PropertyStatus.DRAFT) "Submit Draft for Admin Approval" else "Save Listing Changes",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
             }
             Spacer(Modifier.height(20.dp))
         }

@@ -3,6 +3,9 @@ package com.example.data.repository
 import com.example.data.model.DuplicateMatch
 import com.example.data.model.PropertyEntity
 import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -11,16 +14,53 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 object SecurityUtils {
-    private const val APP_SALT = "OUTBROKER_SALT_V1"
+    private const val PBKDF2_PREFIX = "pbkdf2_sha256"
+    private const val PBKDF2_ITERATIONS = 10_000
+    private const val KEY_LENGTH_BITS = 256
+    private const val LEGACY_APP_SALT = "OUTBROKER_SALT_V1"
+    private val secureRandom = SecureRandom()
 
     fun hashPassword(plainPassword: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val bytes = digest.digest("$APP_SALT:$plainPassword".toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val derived = pbkdf2(plainPassword.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
+        val saltHex = salt.joinToString("") { "%02x".format(it) }
+        val hashHex = derived.joinToString("") { "%02x".format(it) }
+        return "$PBKDF2_PREFIX$$PBKDF2_ITERATIONS$$saltHex$$hashHex"
     }
 
     fun verifyPassword(plainPassword: String, storedHash: String): Boolean {
-        return hashPassword(plainPassword) == storedHash
+        if (storedHash.startsWith("$PBKDF2_PREFIX$")) {
+            val parts = storedHash.split("$")
+            if (parts.size != 4) return false
+            val iterations = parts[1].toIntOrNull() ?: return false
+            val salt = hexToBytes(parts[2]) ?: return false
+            val expected = hexToBytes(parts[3]) ?: return false
+            val actual = pbkdf2(plainPassword.toCharArray(), salt, iterations, expected.size * 8)
+            return MessageDigest.isEqual(actual, expected)
+        }
+        // Backward compatibility for legacy hashes
+        val digest = MessageDigest.getInstance("SHA-256")
+        val legacy = digest.digest("$LEGACY_APP_SALT:$plainPassword".toByteArray(Charsets.UTF_8))
+        val legacyHex = legacy.joinToString("") { "%02x".format(it) }
+        return MessageDigest.isEqual(legacyHex.toByteArray(Charsets.UTF_8), storedHash.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun pbkdf2(password: CharArray, salt: ByteArray, iterations: Int, keyLengthBits: Int): ByteArray {
+        val spec = PBEKeySpec(password, salt, iterations, keyLengthBits)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    private fun hexToBytes(hex: String): ByteArray? {
+        if (hex.length % 2 != 0) return null
+        return runCatching {
+            ByteArray(hex.length / 2) { i ->
+                hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+        }.getOrNull()
     }
 
     fun isValidEmail(email: String): Boolean {

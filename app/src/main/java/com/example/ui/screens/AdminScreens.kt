@@ -65,9 +65,15 @@ import com.example.data.model.AdminActivityLogEntity
 import com.example.data.model.AdminAnalytics
 import com.example.data.model.AdminSection
 import com.example.data.model.ApprovalHistoryEntity
+import com.example.data.model.DocumentVerificationStatus
 import com.example.data.model.DuplicateMatch
+import com.example.data.model.GpsVerificationLogEntity
+import com.example.data.model.GpsVerificationResult
+import com.example.data.model.PhotoVerificationStatus
+import com.example.data.model.PropertyDocumentEntity
 import com.example.data.model.PropertyEntity
 import com.example.data.model.PropertyFull
+import com.example.data.model.PropertyLocationHistoryEntity
 import com.example.data.model.PropertyStatus
 import com.example.data.model.ReportStatus
 import com.example.data.model.ReportWithDetails
@@ -107,6 +113,9 @@ fun AdminControlCenterScreen(
     users: List<UserEntity>,
     allProperties: List<PropertyFull>,
     approvalHistory: List<ApprovalHistoryEntity>,
+    gpsLogs: List<GpsVerificationLogEntity>,
+    locationHistory: List<PropertyLocationHistoryEntity>,
+    documents: List<PropertyDocumentEntity>,
     reports: List<ReportWithDetails>,
     activityLogs: List<AdminActivityLogEntity>,
     settings: Map<String, String>,
@@ -114,6 +123,7 @@ fun AdminControlCenterScreen(
     onSelectSection: (AdminSection) -> Unit,
     onOpenPropertyDetail: (Long) -> Unit,
     onDecideProperty: (Long, PropertyStatus, String) -> Unit,
+    onVerifyDocument: (Long, DocumentVerificationStatus, String) -> Unit,
     onToggleUserStatus: (Long, String) -> Unit,
     onResolveReport: (Long, Long, ReportStatus, Boolean, String) -> Unit,
     onUpdateSetting: (String, String) -> Unit,
@@ -187,6 +197,8 @@ fun AdminControlCenterScreen(
             AdminSection.APPROVAL_VERIFICATION -> {
                 val pendingCandidates = allProperties.filter {
                     it.property.statusEnum == PropertyStatus.PENDING_APPROVAL ||
+                        it.property.statusEnum == PropertyStatus.RESUBMITTED ||
+                        it.property.statusEnum == PropertyStatus.PENDING_LOCATION_VERIFICATION ||
                         it.property.statusEnum == PropertyStatus.CHANGES_REQUESTED
                 }
                 val activeTarget = allProperties.firstOrNull { it.property.id == selectedReviewPropertyId }
@@ -197,12 +209,16 @@ fun AdminControlCenterScreen(
                     target = activeTarget,
                     queue = pendingCandidates,
                     approvalHistory = approvalHistory.filter { it.propertyId == activeTarget?.property?.id },
+                    propertyGpsLogs = gpsLogs.filter { it.propertyId == activeTarget?.property?.id },
+                    propertyLocationHistory = locationHistory.filter { it.propertyId == activeTarget?.property?.id },
+                    propertyDocuments = documents.filter { it.propertyId == activeTarget?.property?.id },
                     duplicates = activeTarget?.let { getDuplicateMatches(it.property) }.orEmpty(),
                     onSelectTarget = { selectedReviewPropertyId = it },
                     onDecide = { id, status, reason ->
                         onDecideProperty(id, status, reason)
                         selectedReviewPropertyId = null
-                    }
+                    },
+                    onVerifyDocument = onVerifyDocument
                 )
             }
             AdminSection.PENDING_PROPERTIES -> AdminPropertyListSection(
@@ -210,6 +226,8 @@ fun AdminControlCenterScreen(
                 subtitle = "Hidden from Tenant & Buyer search until Admin approval",
                 properties = allProperties.filter {
                     it.property.statusEnum == PropertyStatus.PENDING_APPROVAL ||
+                        it.property.statusEnum == PropertyStatus.RESUBMITTED ||
+                        it.property.statusEnum == PropertyStatus.PENDING_LOCATION_VERIFICATION ||
                         it.property.statusEnum == PropertyStatus.CHANGES_REQUESTED
                 },
                 onReviewInApprovalCenter = {
@@ -366,11 +384,11 @@ private fun AdminDashboardSection(
                     modifier = Modifier.weight(1f)
                 )
                 KpiMetricCard(
-                    "Leads & Visits",
-                    "${analytics.totalEnquiries + analytics.totalVisits}",
-                    OutbrokerRedDark,
-                    "${analytics.totalEnquiries} enq • ${analytics.totalVisits} visits",
-                    onClick = { onNavigate(AdminSection.ANALYTICS) },
+                    "GPS Audit Logs",
+                    "${analytics.verifiedGpsLogs}✓ / ${analytics.rejectedGpsLogs}✗",
+                    StatusApprovedText,
+                    "${analytics.pendingDocuments} docs pending",
+                    onClick = { onNavigate(AdminSection.APPROVAL_VERIFICATION) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -394,9 +412,13 @@ private fun AdminApprovalVerificationWorkbench(
     target: PropertyFull?,
     queue: List<PropertyFull>,
     approvalHistory: List<ApprovalHistoryEntity>,
+    propertyGpsLogs: List<GpsVerificationLogEntity>,
+    propertyLocationHistory: List<PropertyLocationHistoryEntity>,
+    propertyDocuments: List<PropertyDocumentEntity>,
     duplicates: List<DuplicateMatch>,
     onSelectTarget: (Long) -> Unit,
-    onDecide: (Long, PropertyStatus, String) -> Unit
+    onDecide: (Long, PropertyStatus, String) -> Unit,
+    onVerifyDocument: (Long, DocumentVerificationStatus, String) -> Unit
 ) {
     var checkPhotos by remember(target?.property?.id) { mutableStateOf(false) }
     var checkLocation by remember(target?.property?.id) { mutableStateOf(false) }
@@ -405,6 +427,8 @@ private fun AdminApprovalVerificationWorkbench(
 
     var pendingDecisionType by remember { mutableStateOf<PropertyStatus?>(null) }
     var reasonInput by remember { mutableStateOf("") }
+    var rejectingDocId by remember { mutableStateOf<Long?>(null) }
+    var docRejectReason by remember { mutableStateOf("") }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -501,30 +525,149 @@ private fun AdminApprovalVerificationWorkbench(
                         }
                         Text(p.title, style = MaterialTheme.typography.titleLarge, color = InkPrimary)
 
-                        // Image Inspection Strip
+                        // Image Inspection Strip with GPS Verification Evidence
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             target.images.ifEmpty {
                                 listOf(com.example.data.model.PropertyImageEntity(propertyId = p.id, imageRef = "drawable:apartment"))
                             }.forEach { img ->
-                                PropertyMediaImage(
-                                    imageRef = img.imageRef,
-                                    contentDescription = "Inspection photo",
-                                    modifier = Modifier.size(130.dp, 90.dp).clip(RoundedCornerShape(10.dp))
-                                )
+                                val isGpsVerified = img.verificationEnum == PhotoVerificationStatus.VERIFIED
+                                Column(modifier = Modifier.width(144.dp)) {
+                                    Box(modifier = Modifier.fillMaxWidth().height(92.dp)) {
+                                        PropertyMediaImage(
+                                            imageRef = img.imageRef,
+                                            contentDescription = "Inspection photo",
+                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
+                                        )
+                                        Surface(
+                                            color = if (isGpsVerified) StatusApprovedBg else StatusRejectedBg,
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.align(Alignment.TopStart).padding(5.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isGpsVerified) "GPS Verified" else "Unverified",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isGpsVerified) StatusApprovedText else StatusRejectedText,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = if (isGpsVerified && img.distanceMeters != null) {
+                                            "Dist: %.1fm • ±%.1fm".format(Locale.US, img.distanceMeters, img.gpsAccuracyMeters ?: 0f)
+                                        } else {
+                                            "No geofence proof"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = InkMuted
+                                    )
+                                }
                             }
                         }
 
                         HorizontalDivider(color = BorderHairline)
                         InspectRow("Price / Rent", "${formatInrPrice(p.priceAmount, p.purposeEnum)} (Deposit: ₹${p.depositAmount})")
                         InspectRow("Specs", "${p.bhk} BHK • ${p.bathrooms} Bath • ${p.areaSqft} sq.ft. (₹${p.pricePerSqft}/sq.ft.)")
+                        InspectRow("Ownership", p.ownershipInfo)
                         InspectRow("Location", "${p.address}, ${p.city}")
-                        InspectRow("Coordinates", "%.4f, %.4f".format(Locale.US, p.latitude, p.longitude))
+                        InspectRow("GPS Geofence", "%.5f, %.5f (Radius: %.0fm • Verified: %s)".format(Locale.US, p.latitude, p.longitude, p.geofenceRadiusMeters, if (p.locationVerified) "YES" else "NO"))
                         InspectRow("Owner Identity", "${target.ownerName} • ${target.ownerPhone} • ${target.ownerEmail}")
                         InspectRow("Submitted At", formatTimestamp(p.updatedAt))
                         Text(p.description, style = MaterialTheme.typography.bodySmall, color = InkSecondary)
+                    }
+                }
+            }
+
+            // Private Ownership & Legal Document Verification Panel
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Private Legal Documents (${propertyDocuments.size})", style = MaterialTheme.typography.titleMedium, color = OutbrokerRedDark)
+                        if (propertyDocuments.isEmpty()) {
+                            Text("No ownership or registration documents uploaded yet.", style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                        } else {
+                            propertyDocuments.forEach { doc ->
+                                val (bg, fg) = when (doc.statusEnum) {
+                                    DocumentVerificationStatus.APPROVED -> StatusApprovedBg to StatusApprovedText
+                                    DocumentVerificationStatus.REJECTED -> StatusRejectedBg to StatusRejectedText
+                                    DocumentVerificationStatus.PENDING -> StatusPendingBg to StatusPendingText
+                                }
+                                Surface(color = SurfaceMuted, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("${doc.typeEnum.label}: ${doc.fileName}", style = MaterialTheme.typography.labelLarge, color = InkPrimary, modifier = Modifier.weight(1f))
+                                            Surface(color = bg, shape = RoundedCornerShape(50)) {
+                                                Text(doc.statusEnum.label, style = MaterialTheme.typography.labelSmall, color = fg, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                            }
+                                        }
+                                        Text("${doc.mimeType} • ${doc.fileSizeBytes / 1024} KB • ${formatTimestamp(doc.createdAt)}", style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                                        if (!doc.reviewNote.isNullOrBlank()) {
+                                            Text("Note: ${doc.reviewNote}", style = MaterialTheme.typography.bodySmall, color = fg)
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(
+                                                onClick = { onVerifyDocument(doc.id, DocumentVerificationStatus.APPROVED, "Ownership document verified against listing.") },
+                                                colors = ButtonDefaults.buttonColors(containerColor = StatusApprovedText, contentColor = PureWhite),
+                                                modifier = Modifier.weight(1f).testTag("admin_approve_doc_${doc.id}")
+                                            ) { Text("Approve Doc") }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    docRejectReason = ""
+                                                    rejectingDocId = doc.id
+                                                },
+                                                border = BorderStroke(1.dp, OutbrokerRed),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed),
+                                                modifier = Modifier.weight(1f).testTag("admin_reject_doc_${doc.id}")
+                                            ) { Text("Reject Doc") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // GPS Verification Audit Logs & Location Change History
+            if (propertyGpsLogs.isNotEmpty() || propertyLocationHistory.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PureWhite),
+                        border = BorderStroke(1.dp, BorderHairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("GPS Verification Logs (${propertyGpsLogs.size}) & Location History (${propertyLocationHistory.size})", style = MaterialTheme.typography.titleMedium, color = OutbrokerRedDark)
+                            propertyGpsLogs.take(5).forEach { log ->
+                                val ok = log.resultEnum == GpsVerificationResult.VERIFIED
+                                Surface(color = if (ok) StatusApprovedBg else StatusRejectedBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text("${log.resultEnum.label} • ${formatTimestamp(log.createdAt)}", style = MaterialTheme.typography.labelSmall, color = if (ok) StatusApprovedText else StatusRejectedText, fontWeight = FontWeight.Bold)
+                                        Text(log.reason, style = MaterialTheme.typography.bodySmall, color = if (ok) StatusApprovedText else StatusRejectedText)
+                                    }
+                                }
+                            }
+                            if (propertyLocationHistory.isNotEmpty()) {
+                                HorizontalDivider(color = BorderHairline)
+                                propertyLocationHistory.take(4).forEach { lh ->
+                                    Text(
+                                        text = "Location: %.5f, %.5f (%.0fm) — %s (%s)".format(Locale.US, lh.newLat, lh.newLng, lh.geofenceRadiusMeters, lh.note, lh.changedByName),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = InkSecondary
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -655,6 +798,38 @@ private fun AdminApprovalVerificationWorkbench(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDecisionType = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (rejectingDocId != null) {
+        AlertDialog(
+            onDismissRequest = { rejectingDocId = null },
+            containerColor = PureWhite,
+            title = { Text("Reject Verification Document", color = OutbrokerRedDark) },
+            text = {
+                OutlinedTextField(
+                    value = docRejectReason,
+                    onValueChange = { docRejectReason = it },
+                    label = { Text("Rejection Reason *") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (docRejectReason.isNotBlank()) {
+                            onVerifyDocument(rejectingDocId!!, DocumentVerificationStatus.REJECTED, docRejectReason)
+                            rejectingDocId = null
+                        }
+                    },
+                    enabled = docRejectReason.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite)
+                ) { Text("Reject Document") }
+            },
+            dismissButton = {
+                TextButton(onClick = { rejectingDocId = null }) { Text("Cancel") }
             }
         )
     }
@@ -1013,6 +1188,8 @@ private fun AdminSettingsSection(
 ) {
     var expiryDays by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_EXPIRY_DAYS] ?: "90") }
     var dupRadius by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_DUPLICATE_RADIUS_M] ?: "250") }
+    var geofenceRadius by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_GEOFENCE_RADIUS_M] ?: "50") }
+    var gpsAccuracyThreshold by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_GPS_ACCURACY_THRESHOLD_M] ?: "20") }
     var reapprovalEnabled by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_REAPPROVAL_ON_EDIT] != "false") }
     var backendUrl by remember(settings) { mutableStateOf(settings[DatabaseSeeder.KEY_BACKEND_URL] ?: "http://10.0.2.2:8080/api/v1/") }
 
@@ -1024,7 +1201,7 @@ private fun AdminSettingsSection(
         item {
             SectionHeaderRow(
                 title = "11. Platform Governance Settings",
-                subtitle = "Persisted configuration for moderation rules & Spring Boot Railway endpoint"
+                subtitle = "Persisted configuration for GPS geofencing, moderation & Spring Boot endpoint"
             )
         }
         item {
@@ -1054,6 +1231,22 @@ private fun AdminSettingsSection(
                         )
                     }
                     HorizontalDivider(color = BorderHairline)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = geofenceRadius,
+                            onValueChange = { geofenceRadius = it.filter { c -> c.isDigit() } },
+                            label = { Text("Geofence Radius (m)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = gpsAccuracyThreshold,
+                            onValueChange = { gpsAccuracyThreshold = it.filter { c -> c.isDigit() } },
+                            label = { Text("Max GPS Accuracy (m)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     OutlinedTextField(
                         value = expiryDays,
                         onValueChange = { expiryDays = it.filter { c -> c.isDigit() } },
@@ -1100,6 +1293,8 @@ private fun AdminSettingsSection(
                     }
                     Button(
                         onClick = {
+                            onUpdateSetting(DatabaseSeeder.KEY_GEOFENCE_RADIUS_M, geofenceRadius.ifBlank { "50" })
+                            onUpdateSetting(DatabaseSeeder.KEY_GPS_ACCURACY_THRESHOLD_M, gpsAccuracyThreshold.ifBlank { "20" })
                             onUpdateSetting(DatabaseSeeder.KEY_EXPIRY_DAYS, expiryDays.ifBlank { "90" })
                             onUpdateSetting(DatabaseSeeder.KEY_DUPLICATE_RADIUS_M, dupRadius.ifBlank { "250" })
                             onUpdateSetting(DatabaseSeeder.KEY_BACKEND_URL, backendUrl.trim())
