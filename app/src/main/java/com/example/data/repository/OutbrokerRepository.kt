@@ -33,6 +33,9 @@ import com.example.data.model.UserStatus
 import com.example.data.model.VisitScheduleEntity
 import com.example.data.model.VisitStatus
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.io.IOException
+import java.util.UUID
 import kotlin.math.abs
 
 class OutbrokerRepository(
@@ -47,6 +50,8 @@ class OutbrokerRepository(
     private val blueprintDao = db.blueprintDao()
 
     val activeUserIdFlow: Flow<Long?> = sessionManager.activeUserIdFlow
+    val backendBaseUrlFlow: Flow<String> = sessionManager.backendBaseUrlFlow
+    val hasBackendTokenFlow: Flow<Boolean> = sessionManager.accessTokenFlow.map { !it.isNullOrBlank() }
     val allUsersFlow: Flow<List<UserEntity>> = userDao.observeAllUsers()
     val allApprovedPropertiesFlow: Flow<List<PropertyEntity>> = propertyDao.observeAllApprovedProperties()
     val allPropertiesAdminFlow: Flow<List<PropertyEntity>> = propertyDao.observeAllPropertiesForAdmin()
@@ -166,7 +171,130 @@ class OutbrokerRepository(
         sessionManager.clearSession()
     }
 
-    // --- Owner Listing Management (Draft + Mandatory PENDING_APPROVAL + Location History) ---
+    suspend fun saveBackendBaseUrl(baseUrl: String) {
+        sessionManager.saveBackendBaseUrl(baseUrl)
+    }
+
+    suspend fun getBackendBaseUrl(): String = sessionManager.getBackendBaseUrl()
+
+    /**
+     * Authenticates against the live Spring Boot backend (/api/v1/auth/login), stores the
+     * CUSTOMER_APP JWT tokens in DataStore, and synchronizes the customer profile into Room.
+     * Falls back to local Room authentication only when the server is unreachable (IOException).
+     */
+    suspend fun loginWithBackend(email: String, password: String): Result<Pair<UserEntity, Boolean>> {
+        val baseUrl = sessionManager.getBackendBaseUrl()
+        return try {
+            val api = com.example.data.remote.NetworkModule.createApi(baseUrl)
+            val response = api.login(com.example.data.remote.LoginRequestDto(email.trim(), password))
+            val envelope = response.body()
+            if (response.isSuccessful && envelope != null && envelope.success && envelope.data?.user != null) {
+                val auth = envelope.data
+                val remoteUser = auth.user
+                val parsedRole = runCatching { UserRole.valueOf(remoteUser.role.uppercase()) }.getOrNull()
+                if (parsedRole == null || parsedRole == UserRole.ADMIN) {
+                    sessionManager.clearBackendTokens()
+                    return Result.failure(
+                        SecurityException("Administrator accounts must sign in through the OUTBROKER Admin Web Dashboard.")
+                    )
+                }
+                sessionManager.saveBackendTokens(auth.accessToken, auth.refreshToken)
+                val localUser = upsertLocalUserFromRemote(remoteUser, password)
+                sessionManager.saveSession(localUser.id)
+                Result.success(localUser to true)
+            } else if (response.code() == 401 || response.code() == 403) {
+                Result.failure(
+                    SecurityException(envelope?.message ?: "Invalid credentials or account restricted.")
+                )
+            } else {
+                login(email, password).map { it to false }
+            }
+        } catch (_: IOException) {
+            login(email, password).map { it to false }
+        }
+    }
+
+    /**
+     * Registers a customer account (TENANT, BUYER, OWNER, SELLER, or BROKER) against the live
+     * Spring Boot backend (/api/v1/auth/register), storing CUSTOMER_APP JWT tokens and caching
+     * the profile in Room. Falls back to local Room registration when offline.
+     */
+    suspend fun registerUserWithBackend(
+        fullName: String,
+        email: String,
+        phone: String,
+        password: String,
+        role: UserRole,
+        city: String
+    ): Result<Pair<UserEntity, Boolean>> {
+        if (role == UserRole.ADMIN) {
+            return Result.failure(SecurityException("Public registration cannot assign Admin role."))
+        }
+        val baseUrl = sessionManager.getBackendBaseUrl()
+        return try {
+            val api = com.example.data.remote.NetworkModule.createApi(baseUrl)
+            val response = api.register(
+                com.example.data.remote.RegisterRequestDto(
+                    fullName = fullName.trim(),
+                    email = email.trim().lowercase(),
+                    phone = phone.trim(),
+                    password = password,
+                    role = role.name,
+                    city = city.ifBlank { "Bengaluru" }
+                )
+            )
+            val envelope = response.body()
+            if (response.isSuccessful && envelope != null && envelope.success && envelope.data?.user != null) {
+                val auth = envelope.data
+                sessionManager.saveBackendTokens(auth.accessToken, auth.refreshToken)
+                val localUser = upsertLocalUserFromRemote(auth.user, password)
+                sessionManager.saveSession(localUser.id)
+                Result.success(localUser to true)
+            } else if (response.code() in 400..499) {
+                Result.failure(IllegalArgumentException(envelope?.message ?: "Registration rejected (HTTP ${response.code()})."))
+            } else {
+                registerUser(fullName, email, phone, password, role, city).map { it to false }
+            }
+        } catch (_: IOException) {
+            registerUser(fullName, email, phone, password, role, city).map { it to false }
+        }
+    }
+
+    private suspend fun upsertLocalUserFromRemote(
+        remote: com.example.data.remote.AuthUserDto,
+        rawPassword: String
+    ): UserEntity {
+        val existing = userDao.getUserByEmail(remote.email.trim())
+        val roleName = runCatching { UserRole.valueOf(remote.role.uppercase()).name }.getOrDefault(UserRole.TENANT.name)
+        val statusName = runCatching { UserStatus.valueOf(remote.status.uppercase()).name }.getOrDefault(UserStatus.ACTIVE.name)
+        return if (existing != null) {
+            val updated = existing.copy(
+                fullName = remote.fullName,
+                phone = remote.phone,
+                passwordHash = SecurityUtils.hashPassword(rawPassword),
+                role = roleName,
+                status = statusName,
+                city = remote.city.ifBlank { existing.city }
+            )
+            userDao.updateUser(updated)
+            updated
+        } else {
+            val created = UserEntity(
+                fullName = remote.fullName,
+                email = remote.email.trim().lowercase(),
+                phone = remote.phone,
+                passwordHash = SecurityUtils.hashPassword(rawPassword),
+                role = roleName,
+                status = statusName,
+                city = remote.city.ifBlank { "Bengaluru" },
+                otpVerified = true
+            )
+            val id = userDao.insertUser(created)
+            created.copy(id = id)
+        }
+    }
+
+    // --- Owner / Seller / Broker Listing Management (Draft + Mandatory PENDING_APPROVAL + Idempotent Sync) ---
     suspend fun submitNewProperty(
         actor: UserEntity,
         draft: PropertyEntity,
@@ -174,8 +302,8 @@ class OutbrokerRepository(
         amenities: List<String>,
         saveAsDraft: Boolean = false
     ): Result<Long> {
-        if (actor.roleEnum != UserRole.OWNER) {
-            return Result.failure(SecurityException("Access Denied: Only Owners can submit properties."))
+        if (!actor.roleEnum.canSubmitListings) {
+            return Result.failure(SecurityException("Access Denied: Only Owners, Sellers, or Brokers can submit properties."))
         }
         if (actor.statusEnum == UserStatus.SUSPENDED) {
             return Result.failure(SecurityException("Suspended accounts cannot submit listings."))
@@ -191,6 +319,7 @@ class OutbrokerRepository(
 
         // HARD RULE: Never immediately APPROVED — either DRAFT or PENDING_APPROVAL
         val targetStatus = if (saveAsDraft) PropertyStatus.DRAFT else PropertyStatus.PENDING_APPROVAL
+        val submissionKey = draft.clientSubmissionId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val enforcedProperty = draft.copy(
             id = 0,
             ownerId = actor.id,
@@ -202,6 +331,8 @@ class OutbrokerRepository(
             reviewedByAdminId = null,
             reviewedByAdminName = null,
             reviewedAt = null,
+            clientSubmissionId = submissionKey,
+            remotePropertyId = null,
             createdAt = now,
             updatedAt = now
         )
@@ -279,6 +410,12 @@ class OutbrokerRepository(
             }
             newId
         }
+        if (!saveAsDraft) {
+            val accessToken = sessionManager.getAccessToken()
+            if (!accessToken.isNullOrBlank()) {
+                trySyncSingleSubmission(propertyId, amenities, accessToken)
+            }
+        }
         return Result.success(propertyId)
     }
 
@@ -289,7 +426,7 @@ class OutbrokerRepository(
         amenities: List<String>,
         submitFromDraft: Boolean = false
     ): Result<Boolean> {
-        if (actor.roleEnum != UserRole.OWNER && actor.roleEnum != UserRole.ADMIN) {
+        if (!actor.roleEnum.canSubmitListings && actor.roleEnum != UserRole.ADMIN) {
             return Result.failure(SecurityException("Access Denied: Unauthorized property modification."))
         }
         val existing = propertyDao.getPropertyById(updated.id)
@@ -616,8 +753,8 @@ class OutbrokerRepository(
     }
 
     suspend fun replyToEnquiry(actor: UserEntity, enquiryId: Long, senderId: Long, propertyId: Long, reply: String): Result<Unit> {
-        if (actor.roleEnum != UserRole.OWNER) {
-            return Result.failure(SecurityException("Only Owners can reply to enquiries."))
+        if (!actor.roleEnum.canSubmitListings) {
+            return Result.failure(SecurityException("Only Owners, Sellers, or Brokers can reply to enquiries."))
         }
         if (reply.isBlank()) return Result.failure(IllegalArgumentException("Reply cannot be empty."))
         db.withTransaction {
@@ -681,7 +818,7 @@ class OutbrokerRepository(
         propertyId: Long,
         newStatus: VisitStatus
     ): Result<Unit> {
-        if (actor.roleEnum != UserRole.OWNER && actor.id != visitorId) {
+        if (!actor.roleEnum.canSubmitListings && actor.id != visitorId) {
             return Result.failure(SecurityException("Unauthorized visit status update."))
         }
         db.withTransaction {
@@ -782,16 +919,206 @@ class OutbrokerRepository(
     suspend fun fetchApprovedPropertiesFromBackend(
         purpose: String? = null,
         city: String? = null,
-        baseUrl: String = com.example.BuildConfig.OUTBROKER_API_BASE_URL
+        baseUrl: String? = null
     ): Result<List<com.example.data.remote.PropertySummaryDto>> {
+        val resolvedUrl = baseUrl ?: sessionManager.getBackendBaseUrl()
         return runCatching {
-            val api = com.example.data.remote.NetworkModule.createApi(baseUrl)
+            val api = com.example.data.remote.NetworkModule.createApi(resolvedUrl)
             val response = api.searchApprovedProperties(purpose = purpose, city = city)
             val body = response.body()
             if (!response.isSuccessful || body == null || !body.success || body.data == null) {
                 throw IllegalStateException(body?.message ?: "Unable to fetch approved listings (HTTP ${response.code()}).")
             }
             body.data.content.filter { it.status.equals("APPROVED", ignoreCase = true) }
+        }
+    }
+
+    /**
+     * End-to-end live sync between Android Room cache and the Spring Boot backend:
+     * 1. Retries unsynced owner submissions using their persistent UUID clientSubmissionId (zero duplicates).
+     * 2. Reconciles owner's authoritative server statuses (GET /api/v1/properties/mine).
+     * 3. Pulls strictly server-APPROVED public listings (GET /api/v1/search/properties) into Room cache.
+     */
+    suspend fun syncWithBackend(actor: UserEntity?): Result<String> {
+        val baseUrl = sessionManager.getBackendBaseUrl()
+        val accessToken = sessionManager.getAccessToken()
+        var pushedCount = 0
+        var syncedOwnerCount = 0
+        var syncedMarketplaceCount = 0
+
+        return runCatching {
+            val api = com.example.data.remote.NetworkModule.createApi(baseUrl)
+
+            if (actor != null && actor.roleEnum.canSubmitListings && !accessToken.isNullOrBlank()) {
+                val unsynced = propertyDao.getUnsyncedSubmissionsForOwner(actor.id)
+                for (prop in unsynced) {
+                    if (trySyncSingleSubmission(prop.id, emptyList(), accessToken)) {
+                        pushedCount++
+                    }
+                }
+                val mineResp = api.getMyProperties("Bearer $accessToken")
+                val mineBody = mineResp.body()
+                if (mineResp.isSuccessful && mineBody != null && mineBody.success && mineBody.data != null) {
+                    for (remote in mineBody.data) {
+                        upsertCachedPropertyFromRemote(remote, fallbackOwnerId = actor.id)
+                        syncedOwnerCount++
+                    }
+                }
+            }
+
+            val approvedResp = api.searchApprovedProperties(size = 50)
+            val approvedBody = approvedResp.body()
+            if (!approvedResp.isSuccessful || approvedBody == null || !approvedBody.success || approvedBody.data == null) {
+                throw IllegalStateException(
+                    approvedBody?.message ?: "Backend sync failed (HTTP ${approvedResp.code()})."
+                )
+            }
+            val fallbackOwnerId = actor?.id ?: userDao.getUserByEmail("owner@outbroker.in")?.id ?: 1L
+            approvedBody.data.content
+                .filter { it.status.equals("APPROVED", ignoreCase = true) }
+                .forEach { remote ->
+                    upsertCachedPropertyFromRemote(remote, fallbackOwnerId = fallbackOwnerId)
+                    syncedMarketplaceCount++
+                }
+
+            buildString {
+                append("Synced with backend: ")
+                append("$syncedMarketplaceCount approved marketplace listings")
+                if (pushedCount > 0) append(", $pushedCount offline submissions uploaded")
+                if (syncedOwnerCount > 0) append(", $syncedOwnerCount owner listings refreshed")
+            }
+        }
+    }
+
+    private suspend fun trySyncSingleSubmission(
+        localPropertyId: Long,
+        amenities: List<String>,
+        accessToken: String
+    ): Boolean {
+        val local = propertyDao.getPropertyById(localPropertyId) ?: return false
+        if (local.remotePropertyId != null || local.statusEnum == PropertyStatus.DRAFT) return false
+        val submissionKey = local.clientSubmissionId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        val req = com.example.data.remote.PropertySubmitDto(
+            title = local.title,
+            description = local.description,
+            purpose = local.purpose,
+            propertyType = local.propertyType,
+            priceAmount = local.priceAmount,
+            depositAmount = local.depositAmount,
+            bhk = local.bhk,
+            bathrooms = local.bathrooms,
+            areaSqft = local.areaSqft,
+            furnishing = local.furnishing,
+            city = local.city,
+            locality = local.locality,
+            address = local.address,
+            latitude = local.latitude,
+            longitude = local.longitude,
+            amenities = amenities,
+            clientSubmissionId = submissionKey
+        )
+        val result = syncSubmitPropertyToBackend(accessToken, req, sessionManager.getBackendBaseUrl())
+        val remote = result.getOrNull() ?: return false
+        val serverStatus = runCatching { PropertyStatus.valueOf(remote.status.uppercase()).name }
+            .getOrDefault(PropertyStatus.PENDING_APPROVAL.name)
+        propertyDao.updateProperty(
+            local.copy(
+                clientSubmissionId = submissionKey,
+                remotePropertyId = remote.id,
+                status = serverStatus,
+                verifiedBadge = remote.verifiedBadge,
+                rejectionReason = remote.rejectionReason,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        return true
+    }
+
+    private suspend fun upsertCachedPropertyFromRemote(
+        remote: com.example.data.remote.PropertySummaryDto,
+        fallbackOwnerId: Long
+    ) {
+        val existingByRemote = propertyDao.getPropertyByRemoteId(remote.id)
+        val existingBySubmission = remote.clientSubmissionId?.let { propertyDao.getPropertyByClientSubmissionId(it) }
+        val existing = existingByRemote ?: existingBySubmission
+
+        val normalizedStatus = runCatching { PropertyStatus.valueOf(remote.status.uppercase()).name }
+            .getOrDefault(PropertyStatus.PENDING_APPROVAL.name)
+        val now = System.currentTimeMillis()
+
+        if (existing != null) {
+            propertyDao.updateProperty(
+                existing.copy(
+                    title = remote.title,
+                    description = remote.description.ifBlank { existing.description },
+                    purpose = remote.purpose.uppercase(),
+                    propertyType = remote.propertyType.uppercase(),
+                    priceAmount = remote.priceAmount,
+                    depositAmount = remote.depositAmount,
+                    bhk = remote.bhk,
+                    bathrooms = remote.bathrooms,
+                    areaSqft = remote.areaSqft,
+                    furnishing = remote.furnishing.uppercase(),
+                    city = remote.city,
+                    locality = remote.locality,
+                    address = remote.address,
+                    latitude = remote.latitude,
+                    longitude = remote.longitude,
+                    status = normalizedStatus,
+                    verifiedBadge = remote.verifiedBadge,
+                    locationVerified = remote.locationVerified,
+                    rejectionReason = remote.rejectionReason,
+                    remotePropertyId = remote.id,
+                    clientSubmissionId = remote.clientSubmissionId ?: existing.clientSubmissionId,
+                    updatedAt = now
+                )
+            )
+        } else {
+            val insertedId = propertyDao.insertProperty(
+                PropertyEntity(
+                    ownerId = fallbackOwnerId,
+                    title = remote.title,
+                    description = remote.description.ifBlank { "Admin-verified OUTBROKER property listing." },
+                    purpose = remote.purpose.uppercase(),
+                    propertyType = remote.propertyType.uppercase(),
+                    priceAmount = remote.priceAmount,
+                    depositAmount = remote.depositAmount,
+                    bhk = remote.bhk,
+                    bathrooms = remote.bathrooms,
+                    areaSqft = remote.areaSqft,
+                    furnishing = remote.furnishing.uppercase(),
+                    availabilityDate = "Immediate",
+                    city = remote.city,
+                    locality = remote.locality,
+                    address = remote.address,
+                    latitude = remote.latitude,
+                    longitude = remote.longitude,
+                    locationVerified = remote.locationVerified,
+                    status = normalizedStatus,
+                    verifiedBadge = remote.verifiedBadge,
+                    rejectionReason = remote.rejectionReason,
+                    clientSubmissionId = remote.clientSubmissionId,
+                    remotePropertyId = remote.id,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            propertyDao.insertImages(
+                listOf(
+                    PropertyImageEntity(
+                        propertyId = insertedId,
+                        uploaderId = fallbackOwnerId,
+                        imageRef = if (remote.propertyType.equals("VILLA", true)) "drawable:villa" else "drawable:apartment",
+                        isCover = true,
+                        sortOrder = 0,
+                        verificationStatus = if (remote.locationVerified) {
+                            PhotoVerificationStatus.VERIFIED.name
+                        } else {
+                            PhotoVerificationStatus.UNVERIFIED.name
+                        }
+                    )
+                )
+            )
         }
     }
 

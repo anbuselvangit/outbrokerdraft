@@ -39,6 +39,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -149,10 +151,21 @@ fun NotificationsCenterScreen(
 @Composable
 fun ProfileAndRoleHubScreen(
     user: UserEntity,
+    backendBaseUrl: String = com.example.BuildConfig.OUTBROKER_API_BASE_URL,
+    backendHealthStatus: String? = null,
+    hasBackendToken: Boolean = false,
+    isSyncingBackend: Boolean = false,
+    onSaveBackendUrl: (String) -> Unit = {},
+    onCheckBackendHealth: (String) -> Unit = {},
+    onSyncBackend: () -> Unit = {},
     onSwitchRoleAccount: (UserRole) -> Unit,
     onOpenBlueprint: () -> Unit,
     onLogout: () -> Unit
 ) {
+    var serverUrlInput by androidx.compose.runtime.remember(backendBaseUrl) {
+        androidx.compose.runtime.mutableStateOf(backendBaseUrl)
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -161,7 +174,7 @@ fun ProfileAndRoleHubScreen(
         item {
             SectionHeaderRow(
                 title = "Account & Role Access",
-                subtitle = "Customer roles connected to OUTBROKER backend (Tenant, Buyer, Owner)"
+                subtitle = "Customer roles connected to OUTBROKER backend (Tenant, Buyer, Owner, Seller, Broker)"
             )
         }
         item {
@@ -199,11 +212,79 @@ fun ProfileAndRoleHubScreen(
                     Text("City: ${user.city}", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
                     Surface(color = StatusApprovedBg, shape = RoundedCornerShape(8.dp)) {
                         Text(
-                            text = "Account Status: ${user.statusEnum.label} • OTP Verified",
+                            text = "Account Status: ${user.statusEnum.label} • OTP Verified" +
+                                if (hasBackendToken) " • Live JWT Active" else "",
                             style = MaterialTheme.typography.labelMedium,
                             color = StatusApprovedText,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = PureWhite),
+                border = BorderStroke(1.dp, BorderHairline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Spring Boot Backend & Live Sync",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = OutbrokerRedDark
+                    )
+                    Text(
+                        text = "Connect to your local PostgreSQL/Spring Boot server (Emulator: http://10.0.2.2:8080/api/v1/, Physical Phone: http://<LAN-IP>:8080/api/v1/) to sync approved listings and submit properties to the Admin Web Approval Queue.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = serverUrlInput,
+                        onValueChange = { serverUrlInput = it },
+                        label = { Text("Backend API Base URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("backend_base_url_input")
+                    )
+                    if (!backendHealthStatus.isNullOrBlank()) {
+                        Surface(
+                            color = OutbrokerRedContainer.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = backendHealthStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkPrimary,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { onCheckBackendHealth(serverUrlInput) },
+                            border = BorderStroke(1.dp, OutbrokerRed),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed),
+                            modifier = Modifier.weight(1f).height(46.dp).testTag("test_backend_health_button")
+                        ) {
+                            Text("Test Health", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Button(
+                            onClick = {
+                                onSaveBackendUrl(serverUrlInput)
+                                onSyncBackend()
+                            },
+                            enabled = !isSyncingBackend,
+                            colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
+                            modifier = Modifier.weight(1f).height(46.dp).testTag("sync_backend_now_button")
+                        ) {
+                            Text(
+                                if (isSyncingBackend) "Syncing..." else "Sync Now",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
                 }
             }
@@ -230,7 +311,7 @@ fun ProfileAndRoleHubScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RoleSwitchChip(UserRole.TENANT, user.roleEnum == UserRole.TENANT, onSwitchRoleAccount, Modifier.weight(1f))
                         RoleSwitchChip(UserRole.BUYER, user.roleEnum == UserRole.BUYER, onSwitchRoleAccount, Modifier.weight(1f))
-                        RoleSwitchChip(UserRole.OWNER, user.roleEnum == UserRole.OWNER, onSwitchRoleAccount, Modifier.weight(1f))
+                        RoleSwitchChip(UserRole.OWNER, user.roleEnum.canSubmitListings, onSwitchRoleAccount, Modifier.weight(1f))
                     }
                 }
             }

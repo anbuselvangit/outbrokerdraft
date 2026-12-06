@@ -73,6 +73,21 @@ export const adminAuthApi = {
     return envelope.data;
   },
 
+  async changePassword(
+    accessToken: string,
+    payload: { currentPassword: string; newPassword: string }
+  ): Promise<AdminSessionResponse> {
+    const envelope = await apiRequest<AdminSessionResponse>('/admin/auth/change-password', {
+      method: 'POST',
+      accessToken,
+      body: payload,
+    });
+    if (!envelope.data) {
+      throw new Error('Password change did not return a refreshed session.');
+    }
+    return envelope.data;
+  },
+
   async logout(accessToken: string, refreshToken?: string | null): Promise<void> {
     await apiRequest<null>('/admin/auth/logout', {
       method: 'POST',

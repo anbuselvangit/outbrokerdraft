@@ -129,6 +129,18 @@ public class Property {
     @Column(nullable = false)
     private Long version = 0L;
 
+    @Column(name = "client_submission_id", length = 64)
+    private String clientSubmissionId;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
+    @Column(name = "deleted_by_admin_id")
+    private Long deletedByAdminId;
+
+    @Column(name = "deletion_reason", columnDefinition = "TEXT")
+    private String deletionReason;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -223,6 +235,14 @@ public class Property {
     public void setSubmissionCount(int submissionCount) { this.submissionCount = submissionCount; }
     public Long getVersion() { return version; }
     public void setVersion(Long version) { this.version = version; }
+    public String getClientSubmissionId() { return clientSubmissionId; }
+    public void setClientSubmissionId(String clientSubmissionId) { this.clientSubmissionId = clientSubmissionId; }
+    public Instant getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(Instant deletedAt) { this.deletedAt = deletedAt; }
+    public Long getDeletedByAdminId() { return deletedByAdminId; }
+    public void setDeletedByAdminId(Long deletedByAdminId) { this.deletedByAdminId = deletedByAdminId; }
+    public String getDeletionReason() { return deletionReason; }
+    public void setDeletionReason(String deletionReason) { this.deletionReason = deletionReason; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

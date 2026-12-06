@@ -27,7 +27,13 @@ export interface AdminProfile {
   role: string;
   status: string;
   city: string;
+  mustChangePassword?: boolean;
   createdAt?: string;
+}
+
+export interface ChangeAdminPasswordPayload {
+  currentPassword: string;
+  newPassword: string;
 }
 
 export interface AdminSessionResponse {
@@ -64,13 +70,17 @@ export type AdminSectionId =
   | 'activity_logs'
   | 'settings';
 
+export type CanonicalUserRole = 'TENANT' | 'BUYER' | 'OWNER' | 'SELLER' | 'BROKER' | 'ADMIN';
+
 export type ApprovalStatusFilter =
   | 'ALL'
   | 'PENDING_APPROVAL'
   | 'UNDER_REVIEW'
   | 'APPROVED'
   | 'REJECTED'
-  | 'CHANGES_REQUESTED';
+  | 'CHANGES_REQUESTED'
+  | 'SUSPENDED'
+  | 'DELETED';
 
 export interface ApprovalQueueItem {
   propertyId: number;
@@ -148,6 +158,9 @@ export interface PropertySummary {
   approvedAt?: string | null;
   submissionCount: number;
   version: number;
+  clientSubmissionId?: string | null;
+  deletedAt?: string | null;
+  deletionReason?: string | null;
 }
 
 export interface SubmitterInfo {
@@ -213,6 +226,21 @@ export interface DocumentVerificationHistoryEntry {
   createdAt: string;
 }
 
+export interface GpsLogEntry {
+  id: number;
+  propertyId: number;
+  userId: number;
+  capturedLat?: number | null;
+  capturedLng?: number | null;
+  distanceMeters?: number | null;
+  geofenceRadiusMeters: number;
+  accuracyMeters?: number | null;
+  mockDetected: boolean;
+  result: string;
+  reason: string;
+  createdAt: string;
+}
+
 export interface PropertyReviewDetail {
   property: PropertySummary;
   amenities: string[];
@@ -228,6 +256,7 @@ export interface PropertyReviewDetail {
   documents: PropertyDocumentItem[];
   approvalHistory: ApprovalHistoryEntry[];
   documentHistory: DocumentVerificationHistoryEntry[];
+  gpsLogs?: GpsLogEntry[];
 }
 
 export interface SignedDocumentAccess {
@@ -247,4 +276,76 @@ export interface ApprovalQueueQuery {
   sort?: 'oldest' | 'newest' | 'longest_waiting' | 'recently_updated';
   page?: number;
   size?: number;
+}
+
+export interface AdminUserRow {
+  id: number;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: CanonicalUserRole | string;
+  status: string;
+  city: string;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+  mustChangePassword: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PropertyReportRow {
+  id: number;
+  propertyId: number;
+  propertyTitle: string;
+  propertyStatus: string;
+  reporterId: number;
+  reporterName: string;
+  reporterEmail: string;
+  reasonCategory: string;
+  details: string;
+  status: string;
+  resolvedByAdminId?: number | null;
+  resolutionNote?: string | null;
+  createdAt: string;
+}
+
+export interface AdminAnalyticsData {
+  totalActiveListings: number;
+  pendingApproval: number;
+  underReview: number;
+  approvedListings: number;
+  rejectedListings: number;
+  changesRequestedListings: number;
+  suspendedListings: number;
+  deletedListings: number;
+  approvalRatePercent: number;
+  openReports: number;
+  resolvedReports: number;
+  totalUsers: number;
+  activeUsers: number;
+  suspendedUsers: number;
+  usersByRole: Record<string, number>;
+  listingsByCity: Record<string, number>;
+  listingsByPurpose: Record<string, number>;
+  listingsByType: Record<string, number>;
+  gpsVerificationsByResult: Record<string, number>;
+}
+
+export interface AdminActivityLogRow {
+  id: number;
+  adminId: number;
+  adminEmail: string;
+  actionType: string;
+  targetType: string;
+  targetId?: number | null;
+  summary: string;
+  createdAt: string;
+}
+
+export interface SystemSettingItem {
+  settingKey: string;
+  settingValue: string;
+  description: string;
+  valueType: 'INTEGER' | 'BOOLEAN' | 'TEXT' | string;
+  updatedAt: string;
 }

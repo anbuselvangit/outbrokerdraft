@@ -156,6 +156,35 @@ export function AdminDashboardOverview({
 
   return (
     <div className="space-y-6">
+      {admin?.mustChangePassword && (
+        <section
+          role="alert"
+          data-testid="must-change-password-banner"
+          className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-3">
+            <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" aria-hidden="true" />
+            <div>
+              <h2 className="text-sm font-bold text-amber-950">
+                Initial Administrator Password Rotation Required
+              </h2>
+              <p className="mt-0.5 text-xs text-amber-900">
+                Your single-administrator account was provisioned with a bootstrap or recovery password. Rotate your password now in Security &amp; Settings to clear this security alert.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('settings')}
+            data-testid="rotate-initial-password-cta"
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#D32F2F] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#B71C1C]"
+          >
+            Rotate Initial Password
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </section>
+      )}
+
       {/* Hero Status Banner */}
       <section className="rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xs">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

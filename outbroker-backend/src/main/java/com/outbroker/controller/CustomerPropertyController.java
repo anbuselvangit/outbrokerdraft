@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -48,6 +49,33 @@ public class CustomerPropertyController {
         Long userId = (Long) authentication.getPrincipal();
         PropertyDtos.PropertySummaryDto updated = customerPropertyService.updateProperty(userId, propertyId, request);
         return ResponseEntity.ok(ApiResponse.ok("Property updated.", updated));
+    }
+
+    @DeleteMapping("/properties/{propertyId}")
+    public ResponseEntity<ApiResponse<PropertyDtos.PropertySummaryDto>> archiveOwnProperty(
+            @PathVariable Long propertyId,
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        PropertyDtos.PropertySummaryDto archived = customerPropertyService.softDeleteOwnProperty(userId, propertyId);
+        return ResponseEntity.ok(ApiResponse.ok("Property archived safely.", archived));
+    }
+
+    @PostMapping("/properties/{propertyId}/report")
+    public ResponseEntity<ApiResponse<Void>> reportProperty(
+            @PathVariable Long propertyId,
+            @RequestBody PropertyDtos.CreatePropertyReportRequest request,
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        customerPropertyService.reportProperty(
+                userId,
+                propertyId,
+                request != null ? request.reasonCategory() : null,
+                request != null ? request.details() : null
+        );
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Property report submitted for administrator review.", null));
     }
 
     @GetMapping("/properties/mine")

@@ -79,4 +79,18 @@ public class AdminAuthController {
         Long adminId = (Long) authentication.getPrincipal();
         return ResponseEntity.ok(ApiResponse.ok("Active administrator profile", adminAuthService.getAuthenticatedAdmin(adminId)));
     }
+
+    @PostMapping("/change-password")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<AdminAuthDtos.AdminSessionResponse>> changePassword(
+            Authentication authentication,
+            @Valid @RequestBody AdminAuthDtos.ChangePasswordRequest request
+    ) {
+        Long adminId = (Long) authentication.getPrincipal();
+        AdminAuthDtos.AdminSessionResponse rotated = adminAuthService.changeAdminPassword(adminId, request);
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Administrator password updated and all previous sessions revoked",
+                rotated
+        ));
+    }
 }

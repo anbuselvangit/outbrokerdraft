@@ -13,6 +13,7 @@ import com.outbroker.entity.PropertyImage;
 import com.outbroker.entity.User;
 import com.outbroker.repository.AdminActivityLogRepository;
 import com.outbroker.repository.DocumentVerificationHistoryRepository;
+import com.outbroker.repository.GpsVerificationLogRepository;
 import com.outbroker.repository.NotificationRepository;
 import com.outbroker.repository.PropertyAmenityRepository;
 import com.outbroker.repository.PropertyApprovalHistoryRepository;
@@ -58,6 +59,7 @@ public class AdminPropertyApprovalService {
     private final PropertyAmenityRepository amenityRepository;
     private final PropertyApprovalHistoryRepository approvalHistoryRepository;
     private final DocumentVerificationHistoryRepository docHistoryRepository;
+    private final GpsVerificationLogRepository gpsLogRepository;
     private final UserRepository userRepository;
     private final NotificationRepository notificationRepository;
     private final AdminActivityLogRepository auditLogRepository;
@@ -69,6 +71,7 @@ public class AdminPropertyApprovalService {
             PropertyAmenityRepository amenityRepository,
             PropertyApprovalHistoryRepository approvalHistoryRepository,
             DocumentVerificationHistoryRepository docHistoryRepository,
+            GpsVerificationLogRepository gpsLogRepository,
             UserRepository userRepository,
             NotificationRepository notificationRepository,
             AdminActivityLogRepository auditLogRepository
@@ -79,6 +82,7 @@ public class AdminPropertyApprovalService {
         this.amenityRepository = amenityRepository;
         this.approvalHistoryRepository = approvalHistoryRepository;
         this.docHistoryRepository = docHistoryRepository;
+        this.gpsLogRepository = gpsLogRepository;
         this.userRepository = userRepository;
         this.notificationRepository = notificationRepository;
         this.auditLogRepository = auditLogRepository;
@@ -86,7 +90,7 @@ public class AdminPropertyApprovalService {
 
     @Transactional(readOnly = true)
     public PropertyDtos.AdminDashboardSummaryResponse getDashboardSummary() {
-        long totalProperties = propertyRepository.count();
+        long totalProperties = propertyRepository.countByStatusNot("DELETED");
         long pendingApproval = propertyRepository.countByStatusIn(List.of("PENDING_APPROVAL", "RESUBMITTED"));
         long underReview = propertyRepository.countByStatus("UNDER_REVIEW");
         long approvedProperties = propertyRepository.countByStatus("APPROVED");
@@ -163,6 +167,9 @@ public class AdminPropertyApprovalService {
                 } else {
                     predicates.add(cb.equal(root.get("status"), normStatus));
                 }
+            } else {
+                // Exclude soft-deleted tombstones from active views unless explicitly filtered by status=DELETED
+                predicates.add(cb.notEqual(root.get("status"), "DELETED"));
             }
 
             if (propertyType != null && !propertyType.isBlank() && !"ALL".equalsIgnoreCase(propertyType)) {
@@ -284,6 +291,17 @@ public class AdminPropertyApprovalService {
                 submitter.isPhoneVerified()
         );
 
+        List<PropertyDtos.GpsLogEntryDto> gpsLogs = gpsLogRepository
+                .findByPropertyIdOrderByCreatedAtDesc(propertyId)
+                .stream()
+                .map(g -> new PropertyDtos.GpsLogEntryDto(
+                        g.getId(), g.getPropertyId(), g.getUserId(),
+                        g.getCapturedLat(), g.getCapturedLng(), g.getDistanceMeters(),
+                        g.getGeofenceRadiusMeters(), g.getAccuracyMeters(),
+                        g.isMockDetected(), g.getResult(), g.getReason(), g.getCreatedAt()
+                ))
+                .toList();
+
         return new PropertyDtos.PropertyReviewDetailDto(
                 toPropertySummary(property),
                 amenities,
@@ -298,7 +316,8 @@ public class AdminPropertyApprovalService {
                 property.getResubmittedAt(),
                 docDtos,
                 history,
-                docHistory
+                docHistory,
+                gpsLogs
         );
     }
 
@@ -490,6 +509,127 @@ public class AdminPropertyApprovalService {
         notifySubmitter(property.getOwnerId(), property.getId(), "Changes Requested on Your Listing",
                 "Please update \"" + property.getTitle() + "\" and resubmit. Admin remarks: " + remarks,
                 "CHANGES_REQUESTED");
+
+        return getPropertyReviewDetail(property.getId());
+    }
+
+    @Transactional
+    public PropertyDtos.PropertyReviewDetailDto suspendProperty(
+            Long propertyId,
+            Long adminId,
+            PropertyDtos.AdminDecisionRequest request
+    ) {
+        User admin = requireActiveAdmin(adminId);
+        if (request == null || request.note() == null || request.note().trim().length() < 5) {
+            throw new ApiExceptions.BadRequestException("A suspension reason (min 5 characters) is mandatory.");
+        }
+        Property property = requireProperty(propertyId);
+        verifyExpectedVersion(property, request.expectedVersion());
+
+        String previousStatus = property.getStatus();
+        if ("DELETED".equalsIgnoreCase(previousStatus)) {
+            throw new ApiExceptions.ConflictException("Soft-deleted properties cannot be suspended.");
+        }
+
+        String reason = request.note().trim();
+        property.setStatus("SUSPENDED");
+        property.setVerifiedBadge(false);
+        property.setRejectionReason(reason);
+        property.setReviewedByAdminId(admin.getId());
+        property.setReviewedAt(Instant.now());
+        propertyRepository.saveAndFlush(property);
+
+        recordApprovalHistory(property.getId(), admin, "SUSPENDED", previousStatus, "SUSPENDED", reason);
+        logAdminAction(admin.getId(), "PROPERTY_SUSPENDED", "PROPERTY", property.getId(),
+                "Suspended property #" + property.getId() + " (" + property.getTitle() + "). Reason: " + reason);
+        notifySubmitter(property.getOwnerId(), property.getId(), "Property Listing Suspended",
+                "Your listing \"" + property.getTitle() + "\" has been suspended by an administrator. Reason: " + reason,
+                "SYSTEM");
+
+        return getPropertyReviewDetail(property.getId());
+    }
+
+    @Transactional
+    public PropertyDtos.PropertyReviewDetailDto reactivateProperty(
+            Long propertyId,
+            Long adminId,
+            PropertyDtos.AdminDecisionRequest request
+    ) {
+        User admin = requireActiveAdmin(adminId);
+        Property property = requireProperty(propertyId);
+        verifyExpectedVersion(property, request != null ? request.expectedVersion() : null);
+
+        String previousStatus = property.getStatus();
+        if (!Set.of("SUSPENDED", "DEACTIVATED").contains(previousStatus)) {
+            throw new ApiExceptions.ConflictException(
+                    "Only SUSPENDED or DEACTIVATED properties can be reactivated (current: " + previousStatus + ")."
+            );
+        }
+
+        String note = (request != null && request.note() != null && !request.note().isBlank())
+                ? request.note().trim()
+                : "Reactivated into PENDING_APPROVAL queue for administrator re-verification.";
+
+        property.setStatus("PENDING_APPROVAL");
+        property.setVerifiedBadge(false);
+        property.setRejectionReason(null);
+        property.setReviewedByAdminId(admin.getId());
+        property.setReviewedAt(Instant.now());
+        propertyRepository.saveAndFlush(property);
+
+        recordApprovalHistory(property.getId(), admin, "REACTIVATED", previousStatus, "PENDING_APPROVAL", note);
+        logAdminAction(admin.getId(), "PROPERTY_REACTIVATED", "PROPERTY", property.getId(),
+                "Reactivated property #" + property.getId() + " into PENDING_APPROVAL. Note: " + note);
+        notifySubmitter(property.getOwnerId(), property.getId(), "Property Reactivated for Review",
+                "Your listing \"" + property.getTitle() + "\" has been moved back to Pending Approval for review.",
+                "SYSTEM");
+
+        return getPropertyReviewDetail(property.getId());
+    }
+
+    /**
+     * Soft-deletes (tombstones) a property listing instead of issuing SQL DELETE.
+     * Preserves immutable approval history, document verification history, GPS logs,
+     * and admin activity logs in compliance with audit retention rules.
+     */
+    @Transactional
+    public PropertyDtos.PropertyReviewDetailDto softDeleteProperty(
+            Long propertyId,
+            Long adminId,
+            PropertyDtos.AdminDecisionRequest request
+    ) {
+        User admin = requireActiveAdmin(adminId);
+        if (request == null || request.note() == null || request.note().trim().length() < 5) {
+            throw new ApiExceptions.BadRequestException("A deletion/archival reason (min 5 characters) is mandatory.");
+        }
+        Property property = requireProperty(propertyId);
+        verifyExpectedVersion(property, request.expectedVersion());
+
+        String previousStatus = property.getStatus();
+        if ("DELETED".equalsIgnoreCase(previousStatus)) {
+            return getPropertyReviewDetail(property.getId());
+        }
+
+        String reason = request.note().trim();
+        Instant now = Instant.now();
+        property.setStatus("DELETED");
+        property.setVerifiedBadge(false);
+        property.setRejectionReason(reason);
+        property.setDeletedAt(now);
+        property.setDeletedByAdminId(admin.getId());
+        property.setDeletionReason(reason);
+        property.setReviewedByAdminId(admin.getId());
+        property.setReviewedAt(now);
+        propertyRepository.saveAndFlush(property);
+
+        recordApprovalHistory(property.getId(), admin, "SOFT_DELETED", previousStatus, "DELETED",
+                "Soft-deleted (tombstoned) by admin. Audit & verification records preserved. Reason: " + reason);
+        logAdminAction(admin.getId(), "PROPERTY_SOFT_DELETED", "PROPERTY", property.getId(),
+                "Soft-deleted property #" + property.getId() + " (" + property.getTitle()
+                        + "). Audit & document history preserved. Reason: " + reason);
+        notifySubmitter(property.getOwnerId(), property.getId(), "Property Listing Removed",
+                "Your listing \"" + property.getTitle() + "\" has been archived/removed by an administrator. Reason: " + reason,
+                "SYSTEM");
 
         return getPropertyReviewDetail(property.getId());
     }
@@ -801,7 +941,10 @@ public class AdminPropertyApprovalService {
                 p.getUpdatedAt(),
                 p.getApprovedAt(),
                 p.getSubmissionCount(),
-                p.getVersion()
+                p.getVersion(),
+                p.getClientSubmissionId(),
+                p.getDeletedAt(),
+                p.getDeletionReason()
         );
     }
 }

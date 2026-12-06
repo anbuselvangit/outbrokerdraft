@@ -46,6 +46,8 @@ outbroker:
     bootstrap-phone: ${OUTBROKER_ADMIN_PHONE:+910000000001}
     # Public /setup is disabled unless a >=24-char deployment setup secret is explicitly set
     setup-secret: ${OUTBROKER_ADMIN_SETUP_SECRET:}
+    # Set true for a single controlled recovery restart only; never overwrites rotated passwords otherwise
+    password-reset: ${OUTBROKER_ADMIN_PASSWORD_RESET:false}
     rate-limit:
       max-attempts: ${ADMIN_LOGIN_MAX_ATTEMPTS:10}
       window-seconds: ${ADMIN_LOGIN_WINDOW_SECONDS:900}

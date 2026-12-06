@@ -30,6 +30,13 @@ export function formatAdminDateTime(isoUtc?: string | null): string {
   return `${formatAdminDate(isoUtc)}, ${formatAdminTime(isoUtc)}`;
 }
 
+export function formatExactUtc(isoUtc?: string | null): string {
+  if (!isoUtc) return '—';
+  const date = new Date(isoUtc);
+  if (Number.isNaN(date.getTime())) return '—';
+  return `${date.toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+}
+
 export function formatWaitingDuration(submittedAtIso?: string | null, nowMs: number = Date.now()): string {
   if (!submittedAtIso) return '—';
   const submittedMs = Date.parse(submittedAtIso);

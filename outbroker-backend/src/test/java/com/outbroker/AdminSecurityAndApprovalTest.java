@@ -10,6 +10,7 @@ import com.outbroker.entity.User;
 import com.outbroker.repository.AdminActivityLogRepository;
 import com.outbroker.repository.PropertyAmenityRepository;
 import com.outbroker.repository.PropertyApprovalHistoryRepository;
+import com.outbroker.repository.PropertyReportRepository;
 import com.outbroker.repository.PropertyRepository;
 import com.outbroker.repository.RefreshTokenRepository;
 import com.outbroker.repository.UserRepository;
@@ -23,6 +24,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
@@ -32,7 +34,10 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -45,6 +50,7 @@ class AdminSecurityAndApprovalTest {
     @Mock private PropertyRepository propertyRepository;
     @Mock private PropertyAmenityRepository amenityRepository;
     @Mock private PropertyApprovalHistoryRepository approvalHistoryRepository;
+    @Mock private PropertyReportRepository propertyReportRepository;
 
     @Test
     void globalExceptionHandlerMapsAccessDeniedTo403Not500() {
@@ -65,17 +71,20 @@ class AdminSecurityAndApprovalTest {
 
     @Test
     void c1PublicAdminSetupDisabledByDefaultWhenSetupSecretUnset() {
+        MockEnvironment env = new MockEnvironment().withProperty("spring.profiles.active", "dev");
         AdminAuthService service = new AdminAuthService(
                 userRepository,
                 refreshTokenRepository,
                 auditLogRepository,
                 new BCryptPasswordEncoder(),
                 jwtTokenProvider,
+                env,
                 "",
                 "",
                 "Admin",
                 "+910000000001",
-                ""
+                "",
+                false
         );
 
         assertFalse(service.isSecretProtectedSetupEnabled());
@@ -89,8 +98,9 @@ class AdminSecurityAndApprovalTest {
     }
 
     @Test
-    void c1AdminSetupLockedPermanentlyWhenAdminAlreadyExists() {
-        when(userRepository.existsByRoleIgnoreCase("ADMIN")).thenReturn(true);
+    void c1AdminSetupAlwaysDisabledInProdEvenWhenSetupSecretConfigured() {
+        MockEnvironment prodEnv = new MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
 
         AdminAuthService service = new AdminAuthService(
                 userRepository,
@@ -98,11 +108,44 @@ class AdminSecurityAndApprovalTest {
                 auditLogRepository,
                 new BCryptPasswordEncoder(),
                 jwtTokenProvider,
+                prodEnv,
                 "",
                 "",
                 "Admin",
                 "+910000000001",
-                "ValidDeploymentSetupSecret2026!"
+                "ValidDeploymentSetupSecret2026!",
+                false
+        );
+
+        assertTrue(service.isProdProfile());
+        assertFalse(service.isSecretProtectedSetupEnabled());
+        AdminAuthDtos.InitialAdminSetupRequest req = new AdminAuthDtos.InitialAdminSetupRequest(
+                "Attacker", "attacker@example.com", "+919999999999", "StrongPass#2026"
+        );
+        assertThrows(ApiExceptions.ForbiddenOperationException.class, () ->
+                service.claimInitialAdmin(req, "ValidDeploymentSetupSecret2026!")
+        );
+    }
+
+    @Test
+    void c1AdminSetupLockedPermanentlyWhenAdminAlreadyExists() {
+        when(userRepository.existsByRoleIgnoreCase("ADMIN")).thenReturn(true);
+        MockEnvironment devEnv = new MockEnvironment();
+        devEnv.setActiveProfiles("dev");
+
+        AdminAuthService service = new AdminAuthService(
+                userRepository,
+                refreshTokenRepository,
+                auditLogRepository,
+                new BCryptPasswordEncoder(),
+                jwtTokenProvider,
+                devEnv,
+                "",
+                "",
+                "Admin",
+                "+910000000001",
+                "ValidDeploymentSetupSecret2026!",
+                false
         );
 
         AdminAuthDtos.InitialAdminSetupRequest req = new AdminAuthDtos.InitialAdminSetupRequest(
@@ -115,30 +158,94 @@ class AdminSecurityAndApprovalTest {
     }
 
     @Test
-    void c2CustomerPropertySubmissionAlwaysForcesPendingApproval() {
-        User owner = new User();
-        owner.setFullName("Rohan Owner");
-        owner.setEmail("owner@outbroker.in");
-        owner.setRole("OWNER");
-        owner.setStatus("ACTIVE");
+    void c1StartupProvisioningDoesNotOverwriteRotatedPasswordOnNormalRestart() {
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        User existingAdmin = new User();
+        existingAdmin.setFullName("Chief Admin");
+        existingAdmin.setEmail("admin@outbroker.in");
+        existingAdmin.setRole("ADMIN");
+        existingAdmin.setStatus("ACTIVE");
+        String rotatedHash = encoder.encode("RotatedSecret#2026");
+        existingAdmin.setPasswordHash(rotatedHash);
+        existingAdmin.setMustChangePassword(false);
 
-        when(userRepository.findById(42L)).thenReturn(Optional.of(owner));
+        when(userRepository.findFirstByRoleIgnoreCase("ADMIN")).thenReturn(Optional.of(existingAdmin));
+
+        AdminAuthService service = new AdminAuthService(
+                userRepository,
+                refreshTokenRepository,
+                auditLogRepository,
+                encoder,
+                jwtTokenProvider,
+                new MockEnvironment(),
+                "admin@outbroker.in",
+                "InitialBootstrap#2026",
+                "Chief Admin",
+                "+910000000001",
+                "",
+                false
+        );
+
+        service.ensureConfiguredAdminProvisioned();
+
+        assertEquals(rotatedHash, existingAdmin.getPasswordHash());
+        assertFalse(existingAdmin.isMustChangePassword());
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void c1StartupProvisioningFailsSafelyOnCustomerEmailCollision() {
+        User customer = new User();
+        customer.setEmail("conflict@outbroker.in");
+        customer.setRole("TENANT");
+        when(userRepository.findFirstByRoleIgnoreCase("ADMIN")).thenReturn(Optional.empty());
+        when(userRepository.findByEmailIgnoreCase("conflict@outbroker.in")).thenReturn(Optional.of(customer));
+
+        AdminAuthService service = new AdminAuthService(
+                userRepository,
+                refreshTokenRepository,
+                auditLogRepository,
+                new BCryptPasswordEncoder(),
+                jwtTokenProvider,
+                new MockEnvironment(),
+                "conflict@outbroker.in",
+                "BootstrapSecret#2026",
+                "Admin",
+                "+910000000001",
+                "",
+                false
+        );
+
+        assertThrows(IllegalStateException.class, service::ensureConfiguredAdminProvisioned);
+    }
+
+    @Test
+    void c2CustomerPropertySubmissionForcesPendingApprovalAndDeduplicatesOfflineRetry() {
+        User seller = new User();
+        seller.setFullName("Priya Seller");
+        seller.setEmail("seller@outbroker.in");
+        seller.setRole("SELLER");
+        seller.setStatus("ACTIVE");
+
+        when(userRepository.findById(42L)).thenReturn(Optional.of(seller));
+        when(propertyRepository.findByOwnerIdAndClientSubmissionId(42L, "sub-uuid-001")).thenReturn(Optional.empty());
         when(propertyRepository.saveAndFlush(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CustomerPropertyService service = new CustomerPropertyService(
                 propertyRepository,
                 amenityRepository,
                 approvalHistoryRepository,
+                propertyReportRepository,
                 userRepository
         );
 
         PropertyDtos.CreatePropertyRequest req = new PropertyDtos.CreatePropertyRequest(
                 "Koramangala 2BHK",
-                "Direct owner apartment",
-                "RENT",
+                "Direct seller apartment",
+                "SALE",
                 "APARTMENT",
-                40000L,
-                150000L,
+                8500000L,
+                0L,
                 2,
                 2,
                 1150,
@@ -149,11 +256,45 @@ class AdminSecurityAndApprovalTest {
                 "80 Feet Road",
                 12.9352,
                 77.6245,
-                List.of("Lift", "Security")
+                List.of("Lift", "Security"),
+                null,
+                null,
+                null,
+                "sub-uuid-001"
         );
 
         PropertyDtos.PropertySummaryDto result = service.submitProperty(42L, req);
         assertEquals("PENDING_APPROVAL", result.status());
         assertFalse(result.verifiedBadge());
+        assertEquals("sub-uuid-001", result.clientSubmissionId());
+
+        // Offline retry with same clientSubmissionId returns existing record instead of inserting duplicate
+        Property existing = new Property();
+        existing.setOwnerId(42L);
+        existing.setTitle("Koramangala 2BHK");
+        existing.setDescription("Direct seller apartment");
+        existing.setPurpose("SALE");
+        existing.setPropertyType("APARTMENT");
+        existing.setPriceAmount(8500000L);
+        existing.setDepositAmount(0L);
+        existing.setBhk(2);
+        existing.setBathrooms(2);
+        existing.setAreaSqft(1150);
+        existing.setFurnishing("SEMI_FURNISHED");
+        existing.setCity("Bengaluru");
+        existing.setState("Karnataka");
+        existing.setLocality("Koramangala");
+        existing.setAddress("80 Feet Road");
+        existing.setLatitude(12.9352);
+        existing.setLongitude(77.6245);
+        existing.setStatus("PENDING_APPROVAL");
+        existing.setClientSubmissionId("sub-uuid-001");
+
+        when(propertyRepository.findByOwnerIdAndClientSubmissionId(42L, "sub-uuid-001"))
+                .thenReturn(Optional.of(existing));
+
+        PropertyDtos.PropertySummaryDto deduped = service.submitProperty(42L, req);
+        assertEquals("sub-uuid-001", deduped.clientSubmissionId());
+        assertEquals("PENDING_APPROVAL", deduped.status());
     }
 }

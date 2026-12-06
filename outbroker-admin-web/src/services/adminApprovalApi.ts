@@ -168,6 +168,66 @@ export const adminApprovalApi = {
     return envelope.data;
   },
 
+  async suspendProperty(
+    accessToken: string,
+    propertyId: number,
+    note: string,
+    expectedVersion?: number
+  ): Promise<PropertyReviewDetail> {
+    const envelope = await apiRequest<PropertyReviewDetail>(
+      `/admin/properties/${propertyId}/suspend`,
+      {
+        method: 'PATCH',
+        accessToken,
+        body: { note, expectedVersion },
+      }
+    );
+    if (!envelope.data) {
+      throw new Error('Suspend property response was empty.');
+    }
+    return envelope.data;
+  },
+
+  async reactivateProperty(
+    accessToken: string,
+    propertyId: number,
+    note: string,
+    expectedVersion?: number
+  ): Promise<PropertyReviewDetail> {
+    const envelope = await apiRequest<PropertyReviewDetail>(
+      `/admin/properties/${propertyId}/reactivate`,
+      {
+        method: 'PATCH',
+        accessToken,
+        body: { note, expectedVersion },
+      }
+    );
+    if (!envelope.data) {
+      throw new Error('Reactivate property response was empty.');
+    }
+    return envelope.data;
+  },
+
+  async softDeleteProperty(
+    accessToken: string,
+    propertyId: number,
+    note: string,
+    expectedVersion?: number
+  ): Promise<PropertyReviewDetail> {
+    const envelope = await apiRequest<PropertyReviewDetail>(
+      `/admin/properties/${propertyId}`,
+      {
+        method: 'DELETE',
+        accessToken,
+        body: { note, expectedVersion },
+      }
+    );
+    if (!envelope.data) {
+      throw new Error('Archive property response was empty.');
+    }
+    return envelope.data;
+  },
+
   async getApprovalHistory(
     accessToken: string,
     propertyId: number

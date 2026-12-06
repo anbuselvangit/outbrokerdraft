@@ -27,6 +27,18 @@ const PROPERTY_STATUS_STYLES: Record<string, { label: string; classes: string }>
     label: 'Changes Requested',
     classes: 'bg-orange-50 text-orange-800 border-orange-200',
   },
+  SUSPENDED: {
+    label: 'Suspended',
+    classes: 'bg-rose-50 text-rose-900 border-rose-300',
+  },
+  DEACTIVATED: {
+    label: 'Deactivated',
+    classes: 'bg-zinc-100 text-zinc-700 border-zinc-300',
+  },
+  DELETED: {
+    label: 'Archived (Soft-Deleted)',
+    classes: 'bg-zinc-200 text-zinc-800 border-zinc-400',
+  },
 };
 
 const DOCUMENT_STATUS_STYLES: Record<string, { label: string; classes: string }> = {

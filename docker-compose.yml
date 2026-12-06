@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: outbroker-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-outbroker}
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in your environment or .env before starting docker compose}
+    ports:
+      - "5432:5432"
+    volumes:
+      - outbroker_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres} -d ${POSTGRES_DB:-outbroker}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    profiles: ["fullstack"]
+    build:
+      context: ./outbroker-backend
+      dockerfile: Dockerfile
+    container_name: outbroker-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      DATABASE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-outbroker}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Set a >=32 char JWT_SECRET}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:8081}
+      OUTBROKER_ADMIN_EMAIL: ${OUTBROKER_ADMIN_EMAIL:?Set OUTBROKER_ADMIN_EMAIL}
+      OUTBROKER_ADMIN_PASSWORD: ${OUTBROKER_ADMIN_PASSWORD:?Set OUTBROKER_ADMIN_PASSWORD}
+      OUTBROKER_ADMIN_PASSWORD_RESET: ${OUTBROKER_ADMIN_PASSWORD_RESET:-false}
+      CLOUDFLARE_ACCESS_ENABLED: ${CLOUDFLARE_ACCESS_ENABLED:-false}
+    ports:
+      - "8080:8080"
+
+  admin-web:
+    profiles: ["fullstack"]
+    build:
+      context: ./outbroker-admin-web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080/api/v1}
+    container_name: outbroker-admin-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8081:8080"
+
+volumes:
+  outbroker_pgdata:

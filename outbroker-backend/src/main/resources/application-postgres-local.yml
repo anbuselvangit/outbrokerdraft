@@ -1,0 +1,22 @@
+# Standard local PostgreSQL profile (NO PostGIS extension required)
+# Activate with: SPRING_PROFILES_ACTIVE=postgres-local
+
+spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/outbroker}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+  flyway:
+    enabled: true
+    locations: classpath:db/migration/postgres-local
+
+outbroker:
+  cloudflare:
+    enabled: ${CLOUDFLARE_ACCESS_ENABLED:false}

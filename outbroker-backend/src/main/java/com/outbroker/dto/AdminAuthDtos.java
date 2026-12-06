@@ -30,8 +30,17 @@ public final class AdminAuthDtos {
             String phone,
 
             @NotBlank(message = "Password is required")
-            @Size(min = 8, max = 100, message = "Admin password must be at least 8 characters")
+            @Size(min = 12, max = 100, message = "Admin password must be at least 12 characters")
             String password
+    ) {}
+
+    public record ChangePasswordRequest(
+            @NotBlank(message = "Current password is required")
+            String currentPassword,
+
+            @NotBlank(message = "New password is required")
+            @Size(min = 12, max = 100, message = "New admin password must be at least 12 characters")
+            String newPassword
     ) {}
 
     public record AdminProfile(
@@ -42,6 +51,7 @@ public final class AdminAuthDtos {
             String role,
             String status,
             String city,
+            boolean mustChangePassword,
             Instant createdAt
     ) {}
 

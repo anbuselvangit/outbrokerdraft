@@ -2,10 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  Archive,
   ArrowLeft,
+  Ban,
   Building2,
   CalendarClock,
   CheckCircle2,
+  Compass,
   ExternalLink,
   FileCheck2,
   FileText,
@@ -35,6 +38,7 @@ import type {
 import {
   formatAdminDateTime,
   formatCurrencyInr,
+  formatExactUtc,
   formatFileSize,
   formatWaitingDuration,
 } from '../utils/dateFormat';
@@ -45,7 +49,14 @@ interface PropertyReviewPageProps {
   onActionCompleted: () => void;
 }
 
-type PropertyModalAction = 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES' | null;
+type PropertyModalAction =
+  | 'APPROVE'
+  | 'REJECT'
+  | 'REQUEST_CHANGES'
+  | 'SUSPEND'
+  | 'REACTIVATE'
+  | 'SOFT_DELETE'
+  | null;
 type DocumentModalAction = {
   doc: PropertyDocumentItem;
   action: 'VERIFY' | 'REJECT' | 'REQUEST_RESUBMISSION';
@@ -173,12 +184,14 @@ export function PropertyReviewPage({
   const submitPropertyDecision = async () => {
     if (!accessToken || !detail || !propertyModal) return;
     const trimmedNote = propertyNote.trim();
-    if (
-      (propertyModal === 'REJECT' || propertyModal === 'REQUEST_CHANGES') &&
-      trimmedNote.length < 5
-    ) {
+    const requiresMandatoryReason =
+      propertyModal === 'REJECT' ||
+      propertyModal === 'REQUEST_CHANGES' ||
+      propertyModal === 'SUSPEND' ||
+      propertyModal === 'SOFT_DELETE';
+    if (requiresMandatoryReason && trimmedNote.length < 5) {
       setPropertyModalError(
-        'Please provide a clear reason or instructions (minimum 5 characters) for the property owner.'
+        'Please provide a clear reason or instructions (minimum 5 characters) for the audit log.'
       );
       return;
     }
@@ -208,7 +221,7 @@ export function PropertyReviewPage({
           detail.property.version
         );
         setActionSuccess('Property rejected. Submitter has been notified with the rejection reason.');
-      } else {
+      } else if (propertyModal === 'REQUEST_CHANGES') {
         updated = await adminApprovalApi.requestChanges(
           accessToken,
           propertyId,
@@ -217,6 +230,32 @@ export function PropertyReviewPage({
         );
         setActionSuccess(
           'Changes requested. Listing remains hidden until the owner resubmits and receives approval.'
+        );
+      } else if (propertyModal === 'SUSPEND') {
+        updated = await adminApprovalApi.suspendProperty(
+          accessToken,
+          propertyId,
+          trimmedNote,
+          detail.property.version
+        );
+        setActionSuccess('Property suspended and removed from public customer search.');
+      } else if (propertyModal === 'REACTIVATE') {
+        updated = await adminApprovalApi.reactivateProperty(
+          accessToken,
+          propertyId,
+          trimmedNote || 'Reactivated for fresh verification by administrator.',
+          detail.property.version
+        );
+        setActionSuccess('Property reactivated to Pending Approval for fresh verification.');
+      } else {
+        updated = await adminApprovalApi.softDeleteProperty(
+          accessToken,
+          propertyId,
+          trimmedNote,
+          detail.property.version
+        );
+        setActionSuccess(
+          'Property archived (soft-deleted). All approval, document, GPS, and admin audit records remain immutably preserved.'
         );
       }
       setDetail(updated);
@@ -376,7 +415,10 @@ export function PropertyReviewPage({
 
   const { property, submitter, documents, images, amenities, approvalHistory, documentHistory } =
     detail;
+  const gpsLogs = detail.gpsLogs ?? [];
   const normalizedStatus = property.status.toUpperCase();
+  const isDeleted = normalizedStatus === 'DELETED';
+  const isSuspended = normalizedStatus === 'SUSPENDED' || normalizedStatus === 'DEACTIVATED';
   const canStartReview =
     normalizedStatus === 'PENDING_APPROVAL' ||
     normalizedStatus === 'RESUBMITTED' ||
@@ -411,7 +453,7 @@ export function PropertyReviewPage({
 
           {/* Primary Decision Actions */}
           <div className="flex flex-wrap items-center gap-2">
-            {canStartReview && (
+            {!isDeleted && canStartReview && (
               <button
                 type="button"
                 disabled={isMutating}
@@ -423,46 +465,86 @@ export function PropertyReviewPage({
                 Start Review
               </button>
             )}
-            <button
-              type="button"
-              disabled={isMutating}
-              onClick={() => void handleAssignToMe()}
-              data-testid="action-assign-me"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2 text-xs font-semibold text-[#18181B] transition hover:border-[#D32F2F] hover:text-[#D32F2F] disabled:opacity-60"
-            >
-              <UserPlus className="h-4 w-4" aria-hidden="true" />
-              Assign to Me
-            </button>
-            <button
-              type="button"
-              disabled={isMutating}
-              onClick={() => openPropertyModal('REQUEST_CHANGES')}
-              data-testid="action-request-changes"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-3.5 py-2 text-xs font-semibold text-orange-800 transition hover:bg-orange-100 disabled:opacity-60"
-            >
-              <MessageSquareWarning className="h-4 w-4" aria-hidden="true" />
-              Request Changes
-            </button>
-            <button
-              type="button"
-              disabled={isMutating}
-              onClick={() => openPropertyModal('REJECT')}
-              data-testid="action-reject-property"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-[#FFEBEE] px-3.5 py-2 text-xs font-semibold text-[#B71C1C] transition hover:bg-red-100 disabled:opacity-60"
-            >
-              <XCircle className="h-4 w-4" aria-hidden="true" />
-              Reject
-            </button>
-            <button
-              type="button"
-              disabled={isMutating}
-              onClick={() => openPropertyModal('APPROVE')}
-              data-testid="action-approve-property"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-            >
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              Approve
-            </button>
+            {!isDeleted && (
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={() => void handleAssignToMe()}
+                data-testid="action-assign-me"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2 text-xs font-semibold text-[#18181B] transition hover:border-[#D32F2F] hover:text-[#D32F2F] disabled:opacity-60"
+              >
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                Assign to Me
+              </button>
+            )}
+            {!isDeleted && !isSuspended && (
+              <>
+                <button
+                  type="button"
+                  disabled={isMutating}
+                  onClick={() => openPropertyModal('REQUEST_CHANGES')}
+                  data-testid="action-request-changes"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-3.5 py-2 text-xs font-semibold text-orange-800 transition hover:bg-orange-100 disabled:opacity-60"
+                >
+                  <MessageSquareWarning className="h-4 w-4" aria-hidden="true" />
+                  Request Changes
+                </button>
+                <button
+                  type="button"
+                  disabled={isMutating}
+                  onClick={() => openPropertyModal('REJECT')}
+                  data-testid="action-reject-property"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-[#FFEBEE] px-3.5 py-2 text-xs font-semibold text-[#B71C1C] transition hover:bg-red-100 disabled:opacity-60"
+                >
+                  <XCircle className="h-4 w-4" aria-hidden="true" />
+                  Reject
+                </button>
+                <button
+                  type="button"
+                  disabled={isMutating}
+                  onClick={() => openPropertyModal('APPROVE')}
+                  data-testid="action-approve-property"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  disabled={isMutating}
+                  onClick={() => openPropertyModal('SUSPEND')}
+                  data-testid="action-suspend-property"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-200 disabled:opacity-60"
+                >
+                  <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                  Suspend
+                </button>
+              </>
+            )}
+            {!isDeleted && isSuspended && (
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={() => openPropertyModal('REACTIVATE')}
+                data-testid="action-reactivate-property"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Reactivate to Queue
+              </button>
+            )}
+            {!isDeleted && (
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={() => openPropertyModal('SOFT_DELETE')}
+                data-testid="action-soft-delete-property"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-semibold text-[#B71C1C] transition hover:bg-[#FFEBEE] disabled:opacity-60"
+              >
+                <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                Archive / Soft-Delete
+              </button>
+            )}
           </div>
         </div>
 
@@ -726,7 +808,10 @@ export function PropertyReviewPage({
               <div className="flex justify-between gap-2">
                 <dt className="text-[#71717A]">Submitted At</dt>
                 <dd className="text-right text-xs font-medium tabular-nums text-[#18181B]">
-                  {formatAdminDateTime(property.submittedAt)}
+                  <div>{formatAdminDateTime(property.submittedAt)}</div>
+                  <div className="font-mono text-[10px] text-[#71717A]" data-testid="property-submitted-utc">
+                    {formatExactUtc(property.submittedAt)}
+                  </div>
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
@@ -779,6 +864,15 @@ export function PropertyReviewPage({
                   <dd className="text-right text-xs tabular-nums text-[#3F3F46]">
                     {formatAdminDateTime(detail.resubmittedAt)}
                   </dd>
+                </div>
+              )}
+              {property.deletedAt && (
+                <div className="rounded-lg border border-zinc-300 bg-zinc-100 p-2.5 text-xs text-zinc-800">
+                  <span className="font-bold">Archived (Soft-Deleted) At: </span>
+                  <span className="font-mono">{formatExactUtc(property.deletedAt)}</span>
+                  {property.deletionReason && (
+                    <p className="mt-1">Reason: {property.deletionReason}</p>
+                  )}
                 </div>
               )}
               {property.rejectionReason && (
@@ -838,7 +932,10 @@ export function PropertyReviewPage({
                     </p>
                     <p className="text-xs text-[#52525B]">
                       Uploaded by <strong className="text-[#18181B]">{doc.uploadedByName}</strong> on{' '}
-                      {formatAdminDateTime(doc.uploadedAt)}
+                      {formatAdminDateTime(doc.uploadedAt)}{' '}
+                      <span className="font-mono text-[11px] text-[#71717A]">
+                        ({formatExactUtc(doc.uploadedAt)})
+                      </span>
                     </p>
                     {doc.verifiedByName && (
                       <p className="text-xs text-emerald-700">
@@ -984,13 +1081,85 @@ export function PropertyReviewPage({
                       <p className="mt-0.5 text-[#3F3F46]">Remarks: {entry.remarks}</p>
                     )}
                     <p className="mt-0.5 text-[11px] text-[#71717A]">
-                      Admin: {entry.adminEmail} • {formatAdminDateTime(entry.createdAt)}
+                      Admin: {entry.adminEmail} • {formatAdminDateTime(entry.createdAt)} •{' '}
+                      <span className="font-mono">{formatExactUtc(entry.createdAt)}</span>
                     </p>
                   </li>
                 ))}
               </ol>
             )}
           </div>
+        </div>
+
+        {/* GPS Geofence Verification Telemetry */}
+        <div
+          className="mt-6 border-t border-[#E4E4E7] pt-5"
+          data-testid="gps-verification-section"
+        >
+          <div className="flex items-center gap-2">
+            <Compass className="h-4 w-4 text-[#D32F2F]" aria-hidden="true" />
+            <h4 className="text-xs font-bold uppercase tracking-wider text-[#52525B]">
+              GPS Geofence Verification Telemetry ({gpsLogs.length})
+            </h4>
+          </div>
+          {gpsLogs.length === 0 ? (
+            <p className="mt-2 text-xs italic text-[#71717A]">
+              No on-site GPS geofence verification scans recorded for this listing yet.
+            </p>
+          ) : (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E4E4E7] bg-[#F8F9FA] text-[11px] font-bold uppercase text-[#52525B]">
+                    <th className="px-3 py-2">Result</th>
+                    <th className="px-3 py-2">Distance / Radius</th>
+                    <th className="px-3 py-2">Accuracy</th>
+                    <th className="px-3 py-2">Mock GPS Check</th>
+                    <th className="px-3 py-2">Device Coordinates</th>
+                    <th className="px-3 py-2">Exact UTC Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E4E4E7]">
+                  {gpsLogs.map((log) => (
+                    <tr key={log.id}>
+                      <td className="px-3 py-2 font-semibold">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                            log.result === 'VERIFIED' || log.result === 'PASSED'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-[#FFEBEE] text-[#B71C1C]'
+                          }`}
+                        >
+                          {log.result}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 tabular-nums text-[#18181B]">
+                        {log.distanceMeters != null ? `${log.distanceMeters.toFixed(1)}m` : '—'} / {log.geofenceRadiusMeters}m
+                      </td>
+                      <td className="px-3 py-2 tabular-nums text-[#3F3F46]">
+                        {log.accuracyMeters != null ? `±${log.accuracyMeters.toFixed(1)}m` : '—'}
+                      </td>
+                      <td className="px-3 py-2">
+                        {log.mockDetected ? (
+                          <span className="font-bold text-[#B71C1C]">Mock Detected</span>
+                        ) : (
+                          <span className="text-emerald-700">Authentic</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-[#52525B]">
+                        {log.capturedLat != null && log.capturedLng != null
+                          ? `${log.capturedLat.toFixed(5)}, ${log.capturedLng.toFixed(5)}`
+                          : '—'}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-[#52525B]">
+                        {formatExactUtc(log.createdAt)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </section>
 
@@ -1013,14 +1182,26 @@ export function PropertyReviewPage({
                     ? 'Confirm Property Approval'
                     : propertyModal === 'REJECT'
                       ? 'Reject Property Submission'
-                      : 'Request Changes from Owner'}
+                      : propertyModal === 'REQUEST_CHANGES'
+                        ? 'Request Changes from Owner'
+                        : propertyModal === 'SUSPEND'
+                          ? 'Suspend Property Listing'
+                          : propertyModal === 'REACTIVATE'
+                            ? 'Reactivate Property to Approval Queue'
+                            : 'Archive (Soft-Delete) Property'}
                 </h3>
                 <p className="mt-1 text-xs text-[#52525B]">
                   {propertyModal === 'APPROVE'
                     ? 'Approving publishes this listing to the OUTBROKER customer app and records your decision in the immutable audit trail.'
                     : propertyModal === 'REJECT'
                       ? 'Provide a mandatory rejection reason. The listing will remain hidden from customers.'
-                      : 'Provide mandatory remarks explaining what details or documents the owner must update before resubmission.'}
+                      : propertyModal === 'REQUEST_CHANGES'
+                        ? 'Provide mandatory remarks explaining what details or documents the owner must update before resubmission.'
+                        : propertyModal === 'SUSPEND'
+                          ? 'Suspending immediately removes this listing from customer search while keeping its full verification history intact.'
+                          : propertyModal === 'REACTIVATE'
+                            ? 'Reactivating returns this listing to PENDING_APPROVAL so it can undergo a fresh verification review.'
+                            : 'Tombstones this property as DELETED and removes it from active marketplace and queues. Approval history, document verification logs, GPS telemetry, and admin activity logs are immutably preserved.'}
                 </p>
               </div>
               <button
@@ -1038,9 +1219,9 @@ export function PropertyReviewPage({
                 htmlFor="property-decision-note"
                 className="block text-xs font-semibold text-[#18181B]"
               >
-                {propertyModal === 'APPROVE'
-                  ? 'Approval Note (Optional)'
-                  : 'Reason / Admin Remarks (Mandatory)'}
+                {propertyModal === 'APPROVE' || propertyModal === 'REACTIVATE'
+                  ? 'Administrator Note (Optional)'
+                  : 'Reason / Audit Note (Mandatory)'}
               </label>
               <textarea
                 id="property-decision-note"
@@ -1051,7 +1232,9 @@ export function PropertyReviewPage({
                 placeholder={
                   propertyModal === 'APPROVE'
                     ? 'e.g., Ownership deed and GPS coordinates verified.'
-                    : 'Enter clear, actionable feedback (minimum 5 characters)...'
+                    : propertyModal === 'REACTIVATE'
+                      ? 'e.g., Owner resolved policy concern; returning to verification queue.'
+                      : 'Enter clear, actionable audit reason (minimum 5 characters)...'
                 }
                 className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] p-3 text-sm text-[#18181B] focus:border-[#D32F2F] focus:outline-none focus:ring-2 focus:ring-[#D32F2F]/15"
               />
@@ -1084,9 +1267,11 @@ export function PropertyReviewPage({
                 className={`rounded-lg px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-60 ${
                   propertyModal === 'APPROVE'
                     ? 'bg-emerald-600 hover:bg-emerald-700'
-                    : propertyModal === 'REJECT'
-                      ? 'bg-[#D32F2F] hover:bg-[#B71C1C]'
-                      : 'bg-orange-600 hover:bg-orange-700'
+                    : propertyModal === 'REACTIVATE'
+                      ? 'bg-blue-600 hover:bg-blue-700'
+                      : propertyModal === 'REQUEST_CHANGES'
+                        ? 'bg-orange-600 hover:bg-orange-700'
+                        : 'bg-[#D32F2F] hover:bg-[#B71C1C]'
                 }`}
               >
                 {isMutating
@@ -1095,7 +1280,13 @@ export function PropertyReviewPage({
                     ? 'Confirm Approval'
                     : propertyModal === 'REJECT'
                       ? 'Confirm Rejection'
-                      : 'Send Change Request'}
+                      : propertyModal === 'REQUEST_CHANGES'
+                        ? 'Send Change Request'
+                        : propertyModal === 'SUSPEND'
+                          ? 'Confirm Suspension'
+                          : propertyModal === 'REACTIVATE'
+                            ? 'Confirm Reactivation'
+                            : 'Confirm Soft-Delete'}
               </button>
             </div>
           </div>

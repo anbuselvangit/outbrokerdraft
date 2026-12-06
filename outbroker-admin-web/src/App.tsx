@@ -2,12 +2,16 @@ import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { AdminLayout } from './components/AdminLayout';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
+import { ActivityLogsPage } from './pages/ActivityLogsPage';
 import { AdminDashboardOverview } from './pages/AdminDashboardOverview';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { AdminSetupPage } from './pages/AdminSetupPage';
-import { ModuleScheduledView } from './pages/ModuleScheduledView';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 import { PropertyApprovalQueuePage } from './pages/PropertyApprovalQueuePage';
 import { PropertyReviewPage } from './pages/PropertyReviewPage';
+import { ReportedPropertiesPage } from './pages/ReportedPropertiesPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { UserManagementPage } from './pages/UserManagementPage';
 import type { AdminSectionId, ApprovalStatusFilter } from './types/admin';
 
 const QUEUE_SECTIONS: Record<
@@ -125,11 +129,19 @@ function AdminPortalRouter() {
           onReviewProperty={handleReviewProperty}
           refreshSignal={refreshSignal}
         />
-      ) : (
-        <ModuleScheduledView
-          sectionId={activeSection}
-          onReturnToDashboard={() => handleSelectSection('dashboard')}
+      ) : activeSection === 'users' ? (
+        <UserManagementPage refreshSignal={refreshSignal} />
+      ) : activeSection === 'reported_properties' ? (
+        <ReportedPropertiesPage
+          onReviewProperty={handleReviewProperty}
+          refreshSignal={refreshSignal}
         />
+      ) : activeSection === 'analytics' ? (
+        <AnalyticsPage refreshSignal={refreshSignal} />
+      ) : activeSection === 'activity_logs' ? (
+        <ActivityLogsPage refreshSignal={refreshSignal} />
+      ) : (
+        <SettingsPage refreshSignal={refreshSignal} />
       )}
     </AdminLayout>
   );

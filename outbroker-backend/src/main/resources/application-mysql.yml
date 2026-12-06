@@ -1,0 +1,22 @@
+# Optional MySQL 8+ database profile
+# Activate with: SPRING_PROFILES_ACTIVE=mysql
+
+spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:mysql://localhost:3306/outbroker?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=UTF-8}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+  flyway:
+    enabled: true
+    locations: classpath:db/migration/mysql
+
+outbroker:
+  cloudflare:
+    enabled: ${CLOUDFLARE_ACCESS_ENABLED:false}

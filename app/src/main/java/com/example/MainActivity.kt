@@ -130,6 +130,10 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
     val notifications by vm.notifications.collectAsStateWithLifecycle()
     val unreadCount by vm.unreadNotificationCount.collectAsStateWithLifecycle()
     val blueprintProgress by vm.blueprintProgressMap.collectAsStateWithLifecycle()
+    val backendBaseUrl by vm.backendBaseUrl.collectAsStateWithLifecycle()
+    val backendHealthStatus by vm.backendHealthStatus.collectAsStateWithLifecycle()
+    val hasBackendToken by vm.hasBackendToken.collectAsStateWithLifecycle()
+    val isSyncingBackend by vm.isSyncingBackend.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -232,7 +236,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
         return
     }
 
-    if (ownerFormVisible && activeUser.roleEnum == UserRole.OWNER) {
+    if (ownerFormVisible && activeUser.roleEnum.canSubmitListings) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -254,7 +258,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
     }
 
     val verifyTarget = verifyPropertyId?.let { id -> ownerProperties.firstOrNull { it.property.id == id } }
-    if (verifyTarget != null && activeUser.roleEnum == UserRole.OWNER) {
+    if (verifyTarget != null && activeUser.roleEnum.canSubmitListings) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -317,7 +321,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                 NavTabItem("Activity", Icons.Filled.Forum, "nav_buyer_activity"),
                 NavTabItem("Profile", Icons.Filled.Person, "nav_buyer_profile")
             )
-            UserRole.OWNER -> listOf(
+            UserRole.OWNER, UserRole.SELLER, UserRole.BROKER -> listOf(
                 NavTabItem("Listings", Icons.Filled.Apartment, "nav_owner_listings"),
                 NavTabItem("Post", Icons.Filled.AddBusiness, "nav_owner_post"),
                 NavTabItem("Leads", Icons.Filled.Forum, "nav_owner_leads"),
@@ -394,7 +398,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                 NavigationBarItem(
                                     selected = safeTab == idx,
                                     onClick = {
-                                        if (activeUser.roleEnum == UserRole.OWNER && idx == 1) {
+                                        if (activeUser.roleEnum.canSubmitListings && idx == 1) {
                                             editingProperty = null
                                             ownerFormVisible = true
                                         } else {
@@ -428,7 +432,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                             NavigationRailItem(
                                 selected = safeTab == idx,
                                 onClick = {
-                                    if (activeUser.roleEnum == UserRole.OWNER && idx == 1) {
+                                    if (activeUser.roleEnum.canSubmitListings && idx == 1) {
                                         editingProperty = null
                                         ownerFormVisible = true
                                     } else {
@@ -479,6 +483,13 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                 )
                                 else -> ProfileAndRoleHubScreen(
                                     user = activeUser,
+                                    backendBaseUrl = backendBaseUrl,
+                                    backendHealthStatus = backendHealthStatus,
+                                    hasBackendToken = hasBackendToken,
+                                    isSyncingBackend = isSyncingBackend,
+                                    onSaveBackendUrl = vm::updateBackendBaseUrl,
+                                    onCheckBackendHealth = vm::checkBackendHealth,
+                                    onSyncBackend = vm::syncWithBackend,
                                     onSwitchRoleAccount = vm::quickRoleLogin,
                                     onOpenBlueprint = { showBlueprintExplorer = true },
                                     onLogout = vm::logout
@@ -516,13 +527,20 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                 )
                                 else -> ProfileAndRoleHubScreen(
                                     user = activeUser,
+                                    backendBaseUrl = backendBaseUrl,
+                                    backendHealthStatus = backendHealthStatus,
+                                    hasBackendToken = hasBackendToken,
+                                    isSyncingBackend = isSyncingBackend,
+                                    onSaveBackendUrl = vm::updateBackendBaseUrl,
+                                    onCheckBackendHealth = vm::checkBackendHealth,
+                                    onSyncBackend = vm::syncWithBackend,
                                     onSwitchRoleAccount = vm::quickRoleLogin,
                                     onOpenBlueprint = { showBlueprintExplorer = true },
                                     onLogout = vm::logout
                                 )
                             }
 
-                            UserRole.OWNER -> when (safeTab) {
+                            UserRole.OWNER, UserRole.SELLER, UserRole.BROKER -> when (safeTab) {
                                 0 -> OwnerMyPropertiesScreen(
                                     properties = ownerProperties,
                                     onAddNew = {
@@ -550,6 +568,13 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                 )
                                 else -> ProfileAndRoleHubScreen(
                                     user = activeUser,
+                                    backendBaseUrl = backendBaseUrl,
+                                    backendHealthStatus = backendHealthStatus,
+                                    hasBackendToken = hasBackendToken,
+                                    isSyncingBackend = isSyncingBackend,
+                                    onSaveBackendUrl = vm::updateBackendBaseUrl,
+                                    onCheckBackendHealth = vm::checkBackendHealth,
+                                    onSyncBackend = vm::syncWithBackend,
                                     onSwitchRoleAccount = vm::quickRoleLogin,
                                     onOpenBlueprint = { showBlueprintExplorer = true },
                                     onLogout = vm::logout

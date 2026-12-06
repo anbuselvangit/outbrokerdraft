@@ -40,7 +40,9 @@ data class UserEntity(
         Index(value = ["owner_id"]),
         Index(value = ["status"]),
         Index(value = ["purpose", "status"]),
-        Index(value = ["city", "locality"])
+        Index(value = ["city", "locality"]),
+        Index(value = ["client_submission_id"]),
+        Index(value = ["remote_property_id"])
     ]
 )
 data class PropertyEntity(
@@ -73,6 +75,8 @@ data class PropertyEntity(
     @ColumnInfo(name = "reviewed_by_admin_id") val reviewedByAdminId: Long? = null,
     @ColumnInfo(name = "reviewed_by_admin_name") val reviewedByAdminName: String? = null,
     @ColumnInfo(name = "reviewed_at") val reviewedAt: Long? = null,
+    @ColumnInfo(name = "client_submission_id") val clientSubmissionId: String? = null,
+    @ColumnInfo(name = "remote_property_id") val remotePropertyId: Long? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis()
 ) {

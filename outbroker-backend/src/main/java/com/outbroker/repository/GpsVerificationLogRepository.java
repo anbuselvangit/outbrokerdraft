@@ -7,4 +7,5 @@ import java.util.List;
 
 public interface GpsVerificationLogRepository extends JpaRepository<GpsVerificationLog, Long> {
     List<GpsVerificationLog> findByPropertyIdOrderByCreatedAtDesc(Long propertyId);
+    long countByResult(String result);
 }

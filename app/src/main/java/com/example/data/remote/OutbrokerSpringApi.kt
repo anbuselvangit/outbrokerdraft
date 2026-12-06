@@ -91,6 +91,13 @@ interface OutbrokerSpringApi {
         @Path("id") propertyId: Long,
         @Body body: VerifyPhotoGpsDto
     ): Response<ApiEnvelopeDto<GpsValidationResponseDto>>
+
+    @POST("properties/{id}/report")
+    suspend fun reportProperty(
+        @Header("Authorization") bearerToken: String,
+        @Path("id") propertyId: Long,
+        @Body body: PropertyReportRequestDto
+    ): Response<ApiEnvelopeDto<Unit>>
 }
 
 data class RegisterRequestDto(
@@ -140,7 +147,13 @@ data class PropertySubmitDto(
     val address: String,
     val latitude: Double,
     val longitude: Double,
-    val amenities: List<String> = emptyList()
+    val amenities: List<String> = emptyList(),
+    val clientSubmissionId: String? = null
+)
+
+data class PropertyReportRequestDto(
+    val reasonCategory: String,
+    val details: String
 )
 
 data class PropertySummaryDto(
@@ -170,7 +183,8 @@ data class PropertySummaryDto(
     val updatedAt: String? = null,
     val approvedAt: String? = null,
     val submissionCount: Int = 1,
-    val version: Long = 0L
+    val version: Long = 0L,
+    val clientSubmissionId: String? = null
 )
 
 data class PagedPropertiesDto(

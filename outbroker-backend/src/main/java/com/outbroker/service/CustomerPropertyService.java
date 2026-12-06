@@ -5,9 +5,12 @@ import com.outbroker.dto.PropertyDtos;
 import com.outbroker.entity.Property;
 import com.outbroker.entity.PropertyAmenity;
 import com.outbroker.entity.PropertyApprovalHistory;
+import com.outbroker.entity.PropertyReport;
 import com.outbroker.entity.User;
+import com.outbroker.entity.UserRole;
 import com.outbroker.repository.PropertyAmenityRepository;
 import com.outbroker.repository.PropertyApprovalHistoryRepository;
+import com.outbroker.repository.PropertyReportRepository;
 import com.outbroker.repository.PropertyRepository;
 import com.outbroker.repository.UserRepository;
 import jakarta.persistence.criteria.Predicate;
@@ -22,33 +25,36 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Optional;
 
 /**
  * Authoritative Customer Property Service (C2).
  * - Always assigns PENDING_APPROVAL and server-side UTC submitted_at on submission.
+ * - Deduplicates offline retry submissions via (owner_id, client_submission_id).
  * - Preserves original submitted_at across edits; triggers re-approval on critical updates.
+ * - Soft-deletes listings so audit/approval/document history is never destroyed.
  * - Restricts public customer search strictly to server-APPROVED listings.
  */
 @Service
 public class CustomerPropertyService {
 
-    private static final Set<String> SUBMITTER_ROLES = Set.of("OWNER", "SELLER", "BROKER", "AGENT");
-
     private final PropertyRepository propertyRepository;
     private final PropertyAmenityRepository amenityRepository;
     private final PropertyApprovalHistoryRepository approvalHistoryRepository;
+    private final PropertyReportRepository propertyReportRepository;
     private final UserRepository userRepository;
 
     public CustomerPropertyService(
             PropertyRepository propertyRepository,
             PropertyAmenityRepository amenityRepository,
             PropertyApprovalHistoryRepository approvalHistoryRepository,
+            PropertyReportRepository propertyReportRepository,
             UserRepository userRepository
     ) {
         this.propertyRepository = propertyRepository;
         this.amenityRepository = amenityRepository;
         this.approvalHistoryRepository = approvalHistoryRepository;
+        this.propertyReportRepository = propertyReportRepository;
         this.userRepository = userRepository;
     }
 
@@ -59,12 +65,31 @@ public class CustomerPropertyService {
         if (!"ACTIVE".equalsIgnoreCase(submitter.getStatus())) {
             throw new ApiExceptions.ForbiddenOperationException("Suspended accounts cannot submit listings.");
         }
-        if (!SUBMITTER_ROLES.contains(submitter.getRole().toUpperCase(Locale.ROOT))) {
-            throw new ApiExceptions.ForbiddenOperationException("Only Owner or authorized Agent accounts can submit properties.");
+        boolean canSubmit = UserRole.parse(submitter.getRole())
+                .map(UserRole::canSubmitProperties)
+                .orElse(false);
+        if (!canSubmit) {
+            throw new ApiExceptions.ForbiddenOperationException(
+                    "Only Owner, Seller, or Broker accounts can submit properties."
+            );
+        }
+
+        // Offline synchronization idempotency: prevent duplicate submissions on retry
+        String cleanSubmissionId = req.clientSubmissionId() != null && !req.clientSubmissionId().isBlank()
+                ? req.clientSubmissionId().trim()
+                : null;
+        if (cleanSubmissionId != null) {
+            Optional<Property> existing = propertyRepository.findByOwnerIdAndClientSubmissionId(
+                    submitter.getId(), cleanSubmissionId
+            );
+            if (existing.isPresent()) {
+                return AdminPropertyApprovalService.toPropertySummary(existing.get());
+            }
         }
 
         Property property = new Property();
         property.setOwnerId(submitter.getId());
+        property.setClientSubmissionId(cleanSubmissionId);
         applyPropertyFields(property, req);
 
         // Server unconditionally controls initial status and submission metadata
@@ -102,6 +127,9 @@ public class CustomerPropertyService {
 
         if (!property.getOwnerId().equals(submitter.getId())) {
             throw new ApiExceptions.ForbiddenOperationException("You can only edit your own property listings.");
+        }
+        if ("DELETED".equalsIgnoreCase(property.getStatus())) {
+            throw new ApiExceptions.ConflictException("Deleted properties cannot be edited.");
         }
 
         String previousStatus = property.getStatus();
@@ -142,9 +170,68 @@ public class CustomerPropertyService {
         return AdminPropertyApprovalService.toPropertySummary(saved);
     }
 
+    @Transactional
+    public PropertyDtos.PropertySummaryDto softDeleteOwnProperty(Long submitterId, Long propertyId) {
+        User submitter = userRepository.findById(submitterId)
+                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("User account not found."));
+        Property property = propertyRepository.findById(propertyId)
+                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Property not found."));
+
+        if (!property.getOwnerId().equals(submitter.getId())) {
+            throw new ApiExceptions.ForbiddenOperationException("You can only archive your own property listings.");
+        }
+        if ("DELETED".equalsIgnoreCase(property.getStatus())) {
+            return AdminPropertyApprovalService.toPropertySummary(property);
+        }
+
+        String previousStatus = property.getStatus();
+        property.setStatus("DELETED");
+        property.setVerifiedBadge(false);
+        property.setDeletedAt(Instant.now());
+        property.setDeletionReason("Archived by property owner");
+        Property saved = propertyRepository.saveAndFlush(property);
+
+        PropertyApprovalHistory history = new PropertyApprovalHistory();
+        history.setPropertyId(saved.getId());
+        history.setAdminId(null);
+        history.setAdminEmail(submitter.getEmail());
+        history.setActionType("SOFT_DELETED");
+        history.setPreviousStatus(previousStatus);
+        history.setNewStatus("DELETED");
+        history.setDecisionNote("Property archived by owner; immutable verification & approval history retained.");
+        approvalHistoryRepository.save(history);
+
+        return AdminPropertyApprovalService.toPropertySummary(saved);
+    }
+
+    @Transactional
+    public void reportProperty(Long reporterId, Long propertyId, String reasonCategory, String details) {
+        User reporter = userRepository.findById(reporterId)
+                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("User account not found."));
+        if (!"ACTIVE".equalsIgnoreCase(reporter.getStatus())) {
+            throw new ApiExceptions.ForbiddenOperationException("Suspended accounts cannot submit property reports.");
+        }
+        Property property = propertyRepository.findById(propertyId)
+                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Property not found."));
+        if ("DELETED".equalsIgnoreCase(property.getStatus())) {
+            throw new ApiExceptions.ConflictException("Cannot report a deleted listing.");
+        }
+        if (reasonCategory == null || reasonCategory.isBlank() || details == null || details.trim().length() < 5) {
+            throw new ApiExceptions.BadRequestException("Report category and details (min 5 characters) are required.");
+        }
+
+        PropertyReport report = new PropertyReport();
+        report.setPropertyId(property.getId());
+        report.setReporterId(reporter.getId());
+        report.setReasonCategory(reasonCategory.trim().toUpperCase(Locale.ROOT));
+        report.setDetails(details.trim());
+        report.setStatus("OPEN");
+        propertyReportRepository.save(report);
+    }
+
     @Transactional(readOnly = true)
     public List<PropertyDtos.PropertySummaryDto> getOwnerProperties(Long ownerId) {
-        return propertyRepository.findByOwnerIdOrderBySubmittedAtDesc(ownerId).stream()
+        return propertyRepository.findByOwnerIdAndStatusNotOrderBySubmittedAtDesc(ownerId, "DELETED").stream()
                 .map(AdminPropertyApprovalService::toPropertySummary)
                 .toList();
     }

@@ -97,8 +97,17 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
     private val _backendHealthStatus = MutableStateFlow<String?>(null)
     val backendHealthStatus: StateFlow<String?> = _backendHealthStatus.asStateFlow()
 
+    private val _isSyncingBackend = MutableStateFlow(false)
+    val isSyncingBackend: StateFlow<Boolean> = _isSyncingBackend.asStateFlow()
+
     private val _lastGpsEvaluation = MutableStateFlow<GeofenceEvaluation?>(null)
     val lastGpsEvaluation: StateFlow<GeofenceEvaluation?> = _lastGpsEvaluation.asStateFlow()
+
+    val backendBaseUrl: StateFlow<String> = repository.backendBaseUrlFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.BuildConfig.OUTBROKER_API_BASE_URL)
+
+    val hasBackendToken: StateFlow<Boolean> = repository.hasBackendTokenFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     init {
         viewModelScope.launch {
@@ -383,10 +392,11 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun login(email: String, password: String, onError: (String) -> Unit) {
         viewModelScope.launch {
-            repository.login(email, password).fold(
-                onSuccess = {
+            repository.loginWithBackend(email, password).fold(
+                onSuccess = { (user, syncedLive) ->
                     _searchFilter.value = SearchFilter()
-                    emitMessage("Welcome back, ${it.fullName} (${it.roleEnum.label})")
+                    val suffix = if (syncedLive) " • Connected to Backend" else " • Local Cache"
+                    emitMessage("Welcome back, ${user.fullName} (${user.roleEnum.label})$suffix")
                 },
                 onFailure = { onError(it.message ?: "Login failed") }
             )
@@ -401,7 +411,7 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
         val email = when (role) {
             UserRole.TENANT -> "tenant@outbroker.in"
             UserRole.BUYER -> "buyer@outbroker.in"
-            UserRole.OWNER -> "owner@outbroker.in"
+            UserRole.OWNER, UserRole.SELLER, UserRole.BROKER -> "owner@outbroker.in"
             UserRole.ADMIN -> return
         }
         viewModelScope.launch {
@@ -451,7 +461,7 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         viewModelScope.launch {
-            repository.registerUser(
+            repository.registerUserWithBackend(
                 fullName = pending.fullName,
                 email = pending.email,
                 phone = pending.phone,
@@ -459,9 +469,10 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
                 role = pending.role,
                 city = pending.city
             ).fold(
-                onSuccess = {
+                onSuccess = { (user, syncedLive) ->
                     _pendingOtpRegistration.value = null
-                    emitMessage("Account verified! Welcome to OUTBROKER, ${it.fullName}.")
+                    val suffix = if (syncedLive) " (Synced with Spring Boot backend)" else " (Saved locally)"
+                    emitMessage("Account verified! Welcome to OUTBROKER, ${user.fullName}.$suffix")
                 },
                 onFailure = { onError(it.message ?: "Registration failed.") }
             )
@@ -761,11 +772,39 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun updateBackendBaseUrl(baseUrl: String) {
+        viewModelScope.launch {
+            val normalized = NetworkModule.normalizeBaseUrl(baseUrl)
+            repository.saveBackendBaseUrl(normalized)
+            emitMessage("Backend URL saved: $normalized")
+        }
+    }
+
+    fun syncWithBackend() {
+        viewModelScope.launch {
+            _isSyncingBackend.value = true
+            repository.syncWithBackend(currentUser.value).fold(
+                onSuccess = { summary ->
+                    _backendHealthStatus.value = summary
+                    emitMessage(summary)
+                },
+                onFailure = { err ->
+                    val msg = "Sync failed: ${err.localizedMessage ?: "Start outbroker-backend on port 8080"}"
+                    _backendHealthStatus.value = msg
+                    emitMessage(msg)
+                }
+            )
+            _isSyncingBackend.value = false
+        }
+    }
+
     fun checkBackendHealth(baseUrl: String) {
         viewModelScope.launch {
-            _backendHealthStatus.value = "Checking ${NetworkModule.normalizeBaseUrl(baseUrl)}health ..."
+            val normalized = NetworkModule.normalizeBaseUrl(baseUrl)
+            repository.saveBackendBaseUrl(normalized)
+            _backendHealthStatus.value = "Checking ${normalized}health ..."
             runCatching {
-                val api = NetworkModule.createApi(baseUrl)
+                val api = NetworkModule.createApi(normalized)
                 val response = api.checkHealth()
                 if (response.isSuccessful) {
                     val body = response.body()

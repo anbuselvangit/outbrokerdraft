@@ -20,6 +20,7 @@ import type {
 import {
   formatAdminDate,
   formatAdminTime,
+  formatExactUtc,
   formatWaitingDuration,
 } from '../utils/dateFormat';
 
@@ -143,12 +144,14 @@ export function PropertyApprovalQueuePage({
             data-testid="queue-status-filter"
             className="rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-sm text-[#18181B] focus:border-[#D32F2F] focus:outline-none"
           >
-            <option value="ALL">All Statuses</option>
+            <option value="ALL">All Active Statuses</option>
             <option value="PENDING_APPROVAL">Pending Approval</option>
             <option value="UNDER_REVIEW">Under Review</option>
             <option value="APPROVED">Approved</option>
             <option value="REJECTED">Rejected</option>
             <option value="CHANGES_REQUESTED">Changes Requested</option>
+            <option value="SUSPENDED">Suspended</option>
+            <option value="DELETED">Archived / Soft-Deleted</option>
           </select>
 
           <select
@@ -345,7 +348,10 @@ export function PropertyApprovalQueuePage({
                         {formatAdminDate(item.submittedAt)}
                       </td>
                       <td className="px-3 py-3.5 text-xs tabular-nums text-[#52525B]">
-                        {formatAdminTime(item.submittedAt)}
+                        <div>{formatAdminTime(item.submittedAt)}</div>
+                        <div className="font-mono text-[10px] text-[#71717A]" title={formatExactUtc(item.submittedAt)}>
+                          {formatExactUtc(item.submittedAt)}
+                        </div>
                       </td>
                       <td className="px-3 py-3.5 text-xs font-semibold tabular-nums text-amber-800">
                         {formatWaitingDuration(item.submittedAt)}

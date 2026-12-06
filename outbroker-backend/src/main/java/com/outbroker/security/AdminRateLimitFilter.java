@@ -47,7 +47,9 @@ public class AdminRateLimitFilter extends OncePerRequestFilter {
             return true;
         }
         String uri = request.getRequestURI();
-        return !"/api/v1/admin/auth/login".equals(uri) && !"/api/v1/admin/auth/setup".equals(uri);
+        return !"/api/v1/admin/auth/login".equals(uri)
+                && !"/api/v1/admin/auth/setup".equals(uri)
+                && !"/api/v1/admin/auth/change-password".equals(uri);
     }
 
     @Override

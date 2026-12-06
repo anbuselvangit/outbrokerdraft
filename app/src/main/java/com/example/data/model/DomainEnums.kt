@@ -3,8 +3,16 @@ package com.example.data.model
 enum class UserRole(val label: String, val badge: String) {
     TENANT("Tenant", "RENTER"),
     BUYER("Buyer", "BUYER"),
-    OWNER("Owner", "OWNER / SELLER"),
-    ADMIN("Admin", "ADMIN")
+    OWNER("Owner", "OWNER"),
+    SELLER("Seller", "SELLER"),
+    BROKER("Broker", "BROKER"),
+    ADMIN("Admin", "ADMIN");
+
+    val canSubmitListings: Boolean
+        get() = this == OWNER || this == SELLER || this == BROKER
+
+    val isCustomerRole: Boolean
+        get() = this != ADMIN
 }
 
 enum class UserStatus(val label: String) {
@@ -41,6 +49,7 @@ enum class PropertyStatus(val label: String) {
     DRAFT("Draft"),
     PENDING_LOCATION_VERIFICATION("Pending GPS Check"),
     PENDING_APPROVAL("Pending Approval"),
+    UNDER_REVIEW("Under Review"),
     RESUBMITTED("Resubmitted"),
     APPROVED("Approved"),
     CHANGES_REQUESTED("Changes Requested"),
@@ -48,7 +57,8 @@ enum class PropertyStatus(val label: String) {
     SUSPENDED("Suspended"),
     SOLD_RENTED("Sold / Rented"),
     DEACTIVATED("Deactivated"),
-    EXPIRED("Expired")
+    EXPIRED("Expired"),
+    DELETED("Archived")
 }
 
 enum class PhotoVerificationStatus(val label: String) {

@@ -31,8 +31,21 @@ public final class PropertyDtos {
             @NotBlank String address,
             @NotNull Double latitude,
             @NotNull Double longitude,
-            List<String> amenities
-    ) {}
+            List<String> amenities,
+            @Size(max = 128) String clientSubmissionId
+    ) {
+        public CreatePropertyRequest(
+                String title, String description, String purpose, String propertyType,
+                Long priceAmount, Long depositAmount, short bhk, short bathrooms,
+                int areaSqft, String furnishing, String tenantPreference, String availabilityDate,
+                String ownershipInfo, String city, String state, String locality,
+                String address, Double latitude, Double longitude, List<String> amenities
+        ) {
+            this(title, description, purpose, propertyType, priceAmount, depositAmount, bhk, bathrooms,
+                    areaSqft, furnishing, tenantPreference, availabilityDate, ownershipInfo, city, state,
+                    locality, address, latitude, longitude, amenities, null);
+        }
+    }
 
     public record PropertySummaryDto(
             Long id,
@@ -61,7 +74,10 @@ public final class PropertyDtos {
             Instant updatedAt,
             Instant approvedAt,
             int submissionCount,
-            Long version
+            Long version,
+            String clientSubmissionId,
+            Instant deletedAt,
+            String deletionReason
     ) {}
 
     public record ApprovalQueueItemDto(
@@ -175,6 +191,21 @@ public final class PropertyDtos {
             Instant createdAt
     ) {}
 
+    public record GpsLogEntryDto(
+            Long id,
+            Long propertyId,
+            Long userId,
+            Double capturedLat,
+            Double capturedLng,
+            Double distanceMeters,
+            double geofenceRadiusMeters,
+            Float accuracyMeters,
+            boolean mockDetected,
+            String result,
+            String reason,
+            Instant createdAt
+    ) {}
+
     public record PropertyReviewDetailDto(
             PropertySummaryDto property,
             List<String> amenities,
@@ -189,7 +220,13 @@ public final class PropertyDtos {
             Instant resubmittedAt,
             List<PropertyDocumentDto> documents,
             List<ApprovalHistoryEntryDto> approvalHistory,
-            List<DocumentVerificationHistoryDto> documentHistory
+            List<DocumentVerificationHistoryDto> documentHistory,
+            List<GpsLogEntryDto> gpsLogs
+    ) {}
+
+    public record CreatePropertyReportRequest(
+            String reasonCategory,
+            String details
     ) {}
 
     public record AdminDecisionRequest(

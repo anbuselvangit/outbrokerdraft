@@ -190,6 +190,7 @@ fun PropertyStatusBadge(
     val (bg, text, border) = when (status) {
         PropertyStatus.APPROVED -> Triple(StatusApprovedBg, StatusApprovedText, StatusApprovedBorder)
         PropertyStatus.PENDING_APPROVAL,
+        PropertyStatus.UNDER_REVIEW,
         PropertyStatus.RESUBMITTED,
         PropertyStatus.PENDING_LOCATION_VERIFICATION -> Triple(StatusPendingBg, StatusPendingText, StatusPendingBorder)
         PropertyStatus.CHANGES_REQUESTED,
@@ -198,7 +199,8 @@ fun PropertyStatusBadge(
         PropertyStatus.SUSPENDED -> Triple(StatusRejectedBg, StatusRejectedText, StatusRejectedBorder)
         PropertyStatus.SOLD_RENTED,
         PropertyStatus.DEACTIVATED,
-        PropertyStatus.EXPIRED -> Triple(StatusNeutralBg, StatusNeutralText, BorderHairline)
+        PropertyStatus.EXPIRED,
+        PropertyStatus.DELETED -> Triple(StatusNeutralBg, StatusNeutralText, BorderHairline)
     }
     Surface(
         color = bg,

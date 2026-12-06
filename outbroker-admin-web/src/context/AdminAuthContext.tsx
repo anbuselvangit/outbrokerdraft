@@ -20,6 +20,7 @@ interface AdminAuthContextValue {
   backendError: string | null;
   login: (payload: AdminLoginPayload) => Promise<void>;
   claimInitialAdmin: (payload: InitialAdminSetupPayload) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refreshProfile: () => Promise<AdminProfile>;
   logout: () => Promise<void>;
   recheckBackend: () => Promise<void>;
@@ -105,6 +106,20 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     [applySession]
   );
 
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (!accessToken) {
+        throw new ApiClientError('No active administrator session.', 401);
+      }
+      const rotated = await adminAuthApi.changePassword(accessToken, {
+        currentPassword,
+        newPassword,
+      });
+      applySession(rotated);
+    },
+    [accessToken, applySession]
+  );
+
   const refreshProfile = useCallback(async (): Promise<AdminProfile> => {
     if (!accessToken) {
       throw new ApiClientError('No active administrator session.', 401);
@@ -159,6 +174,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       backendError,
       login,
       claimInitialAdmin,
+      changePassword,
       refreshProfile,
       logout,
       recheckBackend,
@@ -172,6 +188,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       backendError,
       login,
       claimInitialAdmin,
+      changePassword,
       refreshProfile,
       logout,
       recheckBackend,

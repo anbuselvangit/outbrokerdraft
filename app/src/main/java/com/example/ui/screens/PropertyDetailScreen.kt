@@ -389,8 +389,8 @@ fun PropertyDetailScreen(
                     }
                 }
 
-                // Approval Audit History (visible to Owner & Admin)
-                if ((viewerRole == UserRole.OWNER || viewerRole == UserRole.ADMIN) && approvalHistory.isNotEmpty()) {
+                // Approval Audit History (visible to Owner/Seller/Broker & Admin)
+                if ((viewerRole.canSubmitListings || viewerRole == UserRole.ADMIN) && approvalHistory.isNotEmpty()) {
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PureWhite),

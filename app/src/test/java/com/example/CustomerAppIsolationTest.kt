@@ -154,4 +154,47 @@ class CustomerAppIsolationTest {
             }
         )
     }
+
+    @Test
+    fun canonicalSixRoles_sellerAndBrokerCanSubmit_andAssignPersistentClientSubmissionId() = runBlocking {
+        assertTrue("OWNER must be allowed to submit listings", UserRole.OWNER.canSubmitListings)
+        assertTrue("SELLER must be allowed to submit listings", UserRole.SELLER.canSubmitListings)
+        assertTrue("BROKER must be allowed to submit listings", UserRole.BROKER.canSubmitListings)
+        assertTrue("TENANT must be a customer role", UserRole.TENANT.isCustomerRole)
+        assertTrue("BUYER must be a customer role", UserRole.BUYER.isCustomerRole)
+        assertTrue("ADMIN must NOT be a customer role", !UserRole.ADMIN.isCustomerRole)
+
+        val owner = repo.login("owner@outbroker.in", "Outbroker@123").getOrThrow()
+        val draft = com.example.data.model.PropertyEntity(
+            ownerId = owner.id,
+            title = "Whitefield Direct Owner Flat",
+            description = "2BHK verified flat near metro",
+            purpose = com.example.data.model.ListingPurpose.RENT.name,
+            propertyType = com.example.data.model.PropertyType.APARTMENT.name,
+            priceAmount = 32000L,
+            depositAmount = 120000L,
+            bhk = 2,
+            bathrooms = 2,
+            areaSqft = 1120,
+            furnishing = com.example.data.model.FurnishingType.SEMI_FURNISHED.name,
+            tenantPreference = com.example.data.model.TenantPreference.ANY.name,
+            availabilityDate = "Immediate",
+            ownershipInfo = "Freehold Direct Owner",
+            city = "Bengaluru",
+            locality = "Whitefield",
+            address = "ITPL Main Road",
+            latitude = 12.9698,
+            longitude = 77.7500
+        )
+        val createdId = repo.submitNewProperty(
+            actor = owner,
+            draft = draft,
+            imageRefs = listOf("https://example.com/photo1.jpg"),
+            amenities = listOf("Lift", "Security"),
+            saveAsDraft = false
+        ).getOrThrow()
+        val saved = db.propertyDao().getPropertyById(createdId)
+        assertTrue("Listing must persist a non-blank clientSubmissionId for offline sync dedup", !saved?.clientSubmissionId.isNullOrBlank())
+        assertTrue("New Android submission must default to PENDING_APPROVAL", saved?.status == com.example.data.model.PropertyStatus.PENDING_APPROVAL.name)
+    }
 }

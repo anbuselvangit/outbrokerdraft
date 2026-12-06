@@ -7,6 +7,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -137,6 +138,45 @@ public class AdminApprovalController {
         return ResponseEntity.ok(ApiResponse.ok(
                 "Changes requested from submitter",
                 approvalService.requestChanges(propertyId, adminId, request)
+        ));
+    }
+
+    @PatchMapping("/properties/{propertyId}/suspend")
+    public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> suspendProperty(
+            @PathVariable Long propertyId,
+            @RequestBody PropertyDtos.AdminDecisionRequest request,
+            Authentication authentication
+    ) {
+        Long adminId = (Long) authentication.getPrincipal();
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Property suspended",
+                approvalService.suspendProperty(propertyId, adminId, request)
+        ));
+    }
+
+    @PatchMapping("/properties/{propertyId}/reactivate")
+    public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> reactivateProperty(
+            @PathVariable Long propertyId,
+            @RequestBody(required = false) PropertyDtos.AdminDecisionRequest request,
+            Authentication authentication
+    ) {
+        Long adminId = (Long) authentication.getPrincipal();
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Property reactivated for approval review",
+                approvalService.reactivateProperty(propertyId, adminId, request)
+        ));
+    }
+
+    @DeleteMapping("/properties/{propertyId}")
+    public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> softDeleteProperty(
+            @PathVariable Long propertyId,
+            @RequestBody PropertyDtos.AdminDecisionRequest request,
+            Authentication authentication
+    ) {
+        Long adminId = (Long) authentication.getPrincipal();
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Property soft-deleted (immutable audit history preserved)",
+                approvalService.softDeleteProperty(propertyId, adminId, request)
         ));
     }
 

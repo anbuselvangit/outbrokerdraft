@@ -4,6 +4,7 @@ import com.outbroker.common.ApiExceptions;
 import com.outbroker.dto.AuthDtos;
 import com.outbroker.entity.RefreshToken;
 import com.outbroker.entity.User;
+import com.outbroker.entity.UserRole;
 import com.outbroker.repository.RefreshTokenRepository;
 import com.outbroker.repository.UserRepository;
 import com.outbroker.security.JwtTokenProvider;
@@ -15,16 +16,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Locale;
-import java.util.Set;
 
 /**
- * Customer authentication service for the OUTBROKER Android App (Tenant, Buyer, Owner only).
+ * Customer authentication service for the OUTBROKER Android App
+ * (TENANT, BUYER, OWNER, SELLER, BROKER).
  * Explicitly blocks ADMIN accounts so Admin authentication stays strictly isolated.
  */
 @Service
 public class CustomerAuthService {
-
-    private static final Set<String> CUSTOMER_ROLES = Set.of("TENANT", "BUYER", "OWNER", "AGENT", "BROKER");
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -45,10 +44,12 @@ public class CustomerAuthService {
 
     @Transactional
     public AuthDtos.AuthTokenResponse register(AuthDtos.RegisterRequest req) {
-        String role = req.role().trim().toUpperCase(Locale.ROOT);
-        if (!CUSTOMER_ROLES.contains(role)) {
-            throw new ApiExceptions.ForbiddenOperationException("Customer registration only supports TENANT, BUYER, or OWNER.");
-        }
+        UserRole parsedRole = UserRole.parse(req.role())
+                .filter(UserRole::isCustomerRole)
+                .orElseThrow(() -> new ApiExceptions.ForbiddenOperationException(
+                        "Customer registration supports TENANT, BUYER, OWNER, SELLER, or BROKER only."
+                ));
+        String role = parsedRole.name();
         String email = req.email().trim().toLowerCase(Locale.ROOT);
         String phone = req.phone().trim();
         if (userRepository.existsByEmailIgnoreCase(email)) {

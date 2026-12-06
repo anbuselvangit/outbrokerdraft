@@ -74,6 +74,15 @@ interface PropertyDao {
     @Query("SELECT * FROM properties WHERE id = :id LIMIT 1")
     suspend fun getPropertyById(id: Long): PropertyEntity?
 
+    @Query("SELECT * FROM properties WHERE remote_property_id = :remoteId LIMIT 1")
+    suspend fun getPropertyByRemoteId(remoteId: Long): PropertyEntity?
+
+    @Query("SELECT * FROM properties WHERE client_submission_id = :submissionId LIMIT 1")
+    suspend fun getPropertyByClientSubmissionId(submissionId: String): PropertyEntity?
+
+    @Query("SELECT * FROM properties WHERE owner_id = :ownerId AND remote_property_id IS NULL AND status != 'DRAFT' AND status != 'DELETED'")
+    suspend fun getUnsyncedSubmissionsForOwner(ownerId: Long): List<PropertyEntity>
+
     @Query("SELECT * FROM properties")
     suspend fun getAllPropertiesSnapshot(): List<PropertyEntity>
 

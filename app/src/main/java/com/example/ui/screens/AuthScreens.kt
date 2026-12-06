@@ -267,7 +267,13 @@ fun AuthGatewayScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    listOf(UserRole.TENANT, UserRole.BUYER, UserRole.OWNER).forEach { role ->
+                                    listOf(
+                                        UserRole.TENANT,
+                                        UserRole.BUYER,
+                                        UserRole.OWNER,
+                                        UserRole.SELLER,
+                                        UserRole.BROKER
+                                    ).forEach { role ->
                                         FilterChip(
                                             selected = regRole == role,
                                             onClick = { regRole = role },
