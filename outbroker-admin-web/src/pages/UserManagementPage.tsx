@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { useActiveOperationGuard } from '../context/AdminOperationGuardContext';
+import { useIsMobileViewport } from '../hooks/useIsMobileViewport';
 import { adminGovernanceApi } from '../services/adminGovernanceApi';
 import type { AdminUserRow, CanonicalUserRole, PagedResponse } from '../types/admin';
 import { formatAdminDate, formatExactUtc } from '../utils/dateFormat';
@@ -29,6 +31,7 @@ const CANONICAL_ROLES: Array<{ value: 'ALL' | CanonicalUserRole; label: string }
 
 export function UserManagementPage({ refreshSignal }: { refreshSignal: number }) {
   const { accessToken } = useAdminAuth();
+  const isMobile = useIsMobileViewport();
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | CanonicalUserRole>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'SUSPENDED'>('ALL');
@@ -43,6 +46,8 @@ export function UserManagementPage({ refreshSignal }: { refreshSignal: number })
   const [reason, setReason] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  useActiveOperationGuard(selectedUser !== null || isSaving, 'User account moderation');
 
   const loadUsers = useCallback(async () => {
     if (!accessToken) return;
@@ -215,121 +220,213 @@ export function UserManagementPage({ refreshSignal }: { refreshSignal: number })
       )}
 
       <section className="overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[920px] border-collapse text-left text-sm" data-testid="users-table">
-            <thead>
-              <tr className="border-b border-[#E4E4E7] bg-[#F8F9FA] text-[11px] font-bold uppercase tracking-wider text-[#52525B]">
-                <th className="px-4 py-3">User ID</th>
-                <th className="px-4 py-3">Name &amp; Contact</th>
-                <th className="px-4 py-3">Role</th>
-                <th className="px-4 py-3">City</th>
-                <th className="px-4 py-3">Verification</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Joined (UTC)</th>
-                <th className="px-4 py-3 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E4E4E7]">
-              {isLoading ? (
-                Array.from({ length: 4 }).map((_, i) => (
-                  <tr key={i}>
-                    <td colSpan={8} className="px-4 py-3.5">
-                      <div className="h-5 w-full animate-pulse rounded bg-[#F4F4F5]" />
-                    </td>
-                  </tr>
-                ))
-              ) : rows.length > 0 ? (
-                rows.map((u) => {
-                  const isAdminRow = u.role.toUpperCase() === 'ADMIN';
-                  const isSuspended = u.status.toUpperCase() === 'SUSPENDED';
-                  return (
-                    <tr key={u.id} className="hover:bg-[#F8F9FA]">
-                      <td className="px-4 py-3 font-mono text-xs font-bold text-[#18181B]">
-                        UID-{u.id}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-[#18181B]">{u.fullName}</div>
-                        <div className="text-xs text-[#52525B]">
-                          {u.email} • {u.phone}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                            isAdminRow
-                              ? 'bg-[#FFEBEE] text-[#D32F2F]'
-                              : 'bg-[#F4F4F5] text-[#18181B]'
-                          }`}
-                        >
-                          {u.role}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-[#3F3F46]">{u.city || '—'}</td>
-                      <td className="px-4 py-3 text-xs text-[#52525B]">
-                        {u.emailVerified ? 'Email ✓' : 'Email ○'} •{' '}
-                        {u.phoneVerified ? 'Phone ✓' : 'Phone ○'}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                            isSuspended
-                              ? 'bg-[#FFEBEE] text-[#B71C1C]'
-                              : 'bg-emerald-50 text-emerald-700'
-                          }`}
-                        >
-                          {u.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-xs tabular-nums text-[#52525B]">
-                        <div>{formatAdminDate(u.createdAt)}</div>
-                        <div className="font-mono text-[10px] text-[#71717A]">
-                          {formatExactUtc(u.createdAt)}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {isAdminRow ? (
+        {isMobile ? (
+          <div className="divide-y divide-[#E4E4E7]" data-testid="users-mobile-cards">
+            {isLoading ? (
+              <div className="space-y-3 p-4">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="h-28 animate-pulse rounded-xl bg-[#F4F4F5]" />
+                ))}
+              </div>
+            ) : rows.length > 0 ? (
+              rows.map((u) => {
+                const isAdminRow = u.role.toUpperCase() === 'ADMIN';
+                const isSuspended = u.status.toUpperCase() === 'SUSPENDED';
+                return (
+                  <article key={u.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-xs font-bold text-[#52525B]">UID-{u.id}</span>
                           <span
-                            data-testid={`admin-protected-badge-${u.id}`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#E4E4E7] bg-[#F8F9FA] px-2.5 py-1 text-xs font-semibold text-[#71717A]"
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              isAdminRow
+                                ? 'bg-[#FFEBEE] text-[#D32F2F]'
+                                : 'bg-[#F4F4F5] text-[#18181B]'
+                            }`}
                           >
-                            <ShieldAlert className="h-3.5 w-3.5 text-[#D32F2F]" />
-                            Protected Admin
+                            {u.role}
                           </span>
-                        ) : isSuspended ? (
-                          <button
-                            type="button"
-                            onClick={() => openStatusModal(u, 'ACTIVE')}
-                            data-testid={`activate-user-btn-${u.id}`}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                          >
-                            <UserCheck className="h-3.5 w-3.5" />
-                            Reactivate
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => openStatusModal(u, 'SUSPENDED')}
-                            data-testid={`suspend-user-btn-${u.id}`}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-[#FFEBEE] px-3 py-1.5 text-xs font-semibold text-[#B71C1C] hover:bg-red-100"
-                          >
-                            <Ban className="h-3.5 w-3.5" />
-                            Suspend
-                          </button>
-                        )}
+                        </div>
+                        <h3 className="mt-0.5 truncate text-sm font-bold text-[#18181B]">{u.fullName}</h3>
+                        <p className="truncate text-xs text-[#52525B]">{u.email}</p>
+                        <p className="text-xs text-[#71717A]">
+                          {u.phone} • {u.city || '—'}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                          isSuspended
+                            ? 'bg-[#FFEBEE] text-[#B71C1C]'
+                            : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        {u.status}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-xl bg-[#F8F9FA] px-3 py-2 text-[11px] text-[#52525B]">
+                      <span>
+                        {u.emailVerified ? 'Email ✓' : 'Email ○'} • {u.phoneVerified ? 'Phone ✓' : 'Phone ○'}
+                      </span>
+                      <span className="font-mono text-[10px]">{formatExactUtc(u.createdAt)}</span>
+                    </div>
+
+                    {isAdminRow ? (
+                      <div
+                        data-testid={`admin-protected-badge-${u.id}`}
+                        className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-[#F8F9FA] px-3 py-2 text-xs font-semibold text-[#71717A]"
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5 text-[#D32F2F]" />
+                        Protected Admin
+                      </div>
+                    ) : isSuspended ? (
+                      <button
+                        type="button"
+                        onClick={() => openStatusModal(u, 'ACTIVE')}
+                        data-testid={`activate-user-btn-${u.id}`}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                      >
+                        <UserCheck className="h-4 w-4" />
+                        Reactivate Account
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openStatusModal(u, 'SUSPENDED')}
+                        data-testid={`suspend-user-btn-${u.id}`}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-[#FFEBEE] px-3 py-2 text-xs font-semibold text-[#B71C1C] hover:bg-red-100"
+                      >
+                        <Ban className="h-4 w-4" />
+                        Suspend Account
+                      </button>
+                    )}
+                  </article>
+                );
+              })
+            ) : (
+              <div className="px-6 py-12 text-center text-sm text-[#52525B]">
+                No user accounts matched the selected filters.
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[920px] border-collapse text-left text-sm" data-testid="users-table">
+              <thead>
+                <tr className="border-b border-[#E4E4E7] bg-[#F8F9FA] text-[11px] font-bold uppercase tracking-wider text-[#52525B]">
+                  <th className="px-4 py-3">User ID</th>
+                  <th className="px-4 py-3">Name &amp; Contact</th>
+                  <th className="px-4 py-3">Role</th>
+                  <th className="px-4 py-3">City</th>
+                  <th className="px-4 py-3">Verification</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Joined (UTC)</th>
+                  <th className="px-4 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E4E4E7]">
+                {isLoading ? (
+                  Array.from({ length: 4 }).map((_, i) => (
+                    <tr key={i}>
+                      <td colSpan={8} className="px-4 py-3.5">
+                        <div className="h-5 w-full animate-pulse rounded bg-[#F4F4F5]" />
                       </td>
                     </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td colSpan={8} className="px-6 py-12 text-center text-sm text-[#52525B]">
-                    No user accounts matched the selected filters.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+                  ))
+                ) : rows.length > 0 ? (
+                  rows.map((u) => {
+                    const isAdminRow = u.role.toUpperCase() === 'ADMIN';
+                    const isSuspended = u.status.toUpperCase() === 'SUSPENDED';
+                    return (
+                      <tr key={u.id} className="hover:bg-[#F8F9FA]">
+                        <td className="px-4 py-3 font-mono text-xs font-bold text-[#18181B]">
+                          UID-{u.id}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-[#18181B]">{u.fullName}</div>
+                          <div className="text-xs text-[#52525B]">
+                            {u.email} • {u.phone}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                              isAdminRow
+                                ? 'bg-[#FFEBEE] text-[#D32F2F]'
+                                : 'bg-[#F4F4F5] text-[#18181B]'
+                            }`}
+                          >
+                            {u.role}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-[#3F3F46]">{u.city || '—'}</td>
+                        <td className="px-4 py-3 text-xs text-[#52525B]">
+                          {u.emailVerified ? 'Email ✓' : 'Email ○'} •{' '}
+                          {u.phoneVerified ? 'Phone ✓' : 'Phone ○'}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                              isSuspended
+                                ? 'bg-[#FFEBEE] text-[#B71C1C]'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {u.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-xs tabular-nums text-[#52525B]">
+                          <div>{formatAdminDate(u.createdAt)}</div>
+                          <div className="font-mono text-[10px] text-[#71717A]">
+                            {formatExactUtc(u.createdAt)}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {isAdminRow ? (
+                            <span
+                              data-testid={`admin-protected-badge-${u.id}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#E4E4E7] bg-[#F8F9FA] px-2.5 py-1 text-xs font-semibold text-[#71717A]"
+                            >
+                              <ShieldAlert className="h-3.5 w-3.5 text-[#D32F2F]" />
+                              Protected Admin
+                            </span>
+                          ) : isSuspended ? (
+                            <button
+                              type="button"
+                              onClick={() => openStatusModal(u, 'ACTIVE')}
+                              data-testid={`activate-user-btn-${u.id}`}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <UserCheck className="h-3.5 w-3.5" />
+                              Reactivate
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openStatusModal(u, 'SUSPENDED')}
+                              data-testid={`suspend-user-btn-${u.id}`}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-[#FFEBEE] px-3 py-1.5 text-xs font-semibold text-[#B71C1C] hover:bg-red-100"
+                            >
+                              <Ban className="h-3.5 w-3.5" />
+                              Suspend
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={8} className="px-6 py-12 text-center text-sm text-[#52525B]">
+                      No user accounts matched the selected filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         <div className="flex items-center justify-between border-t border-[#E4E4E7] bg-[#F8F9FA] px-5 py-3 text-xs text-[#52525B]">
           <span>
@@ -365,7 +462,7 @@ export function UserManagementPage({ refreshSignal }: { refreshSignal: number })
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-lg font-bold text-[#18181B]">

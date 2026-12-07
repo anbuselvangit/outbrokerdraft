@@ -10,6 +10,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { useActiveOperationGuard } from '../context/AdminOperationGuardContext';
 import { adminGovernanceApi } from '../services/adminGovernanceApi';
 import type { SystemSettingItem } from '../types/admin';
 import { formatExactUtc } from '../utils/dateFormat';
@@ -31,6 +32,11 @@ export function SettingsPage({ refreshSignal }: { refreshSignal: number }) {
   const [pwdError, setPwdError] = useState<string | null>(null);
   const [pwdSuccess, setPwdSuccess] = useState<string | null>(null);
   const [isRotating, setIsRotating] = useState(false);
+
+  useActiveOperationGuard(
+    savingKey !== null || isRotating,
+    'Platform settings or password rotation'
+  );
 
   const loadSettings = useCallback(async () => {
     if (!accessToken) return;

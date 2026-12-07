@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="maskBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D32F2F" />
+      <stop offset="100%" stop-color="#B71C1C" />
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed background for Android adaptive maskable safe zone -->
+  <rect x="0" y="0" width="512" height="512" fill="url(#maskBg)" />
+  <!-- Shield centered strictly inside the 80% Android maskable safe circle -->
+  <path d="M256 112 L366 156 V246 C366 320 318 378 256 400 C194 378 146 320 146 246 V156 Z" fill="#FFFFFF" />
+  <path d="M256 146 L334 178 V244 C334 299 300 343 256 360 C212 343 178 299 178 244 V178 Z" fill="#D32F2F" />
+  <path d="M204 242 L256 198 L308 242" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M222 270 L246 294 L294 246" fill="none" stroke="#FFFFFF" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

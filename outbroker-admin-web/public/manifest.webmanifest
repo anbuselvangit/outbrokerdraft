@@ -1,0 +1,62 @@
+{
+  "id": "/",
+  "name": "OUTBROKER ADMIN",
+  "short_name": "OUTBROKER ADMIN",
+  "description": "OUTBROKER Designated Administrator Governance & Property Approval Console",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone"],
+  "orientation": "portrait-primary",
+  "theme_color": "#D32F2F",
+  "background_color": "#FFFFFF",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Approval Queue",
+      "short_name": "Queue",
+      "description": "Review pending property submissions",
+      "url": "/?section=approval_verification",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Reported Properties",
+      "short_name": "Reports",
+      "description": "Review moderation reports",
+      "url": "/?section=reported_properties",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

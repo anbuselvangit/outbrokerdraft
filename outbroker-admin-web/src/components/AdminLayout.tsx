@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MoreHorizontal,
   Settings,
   ShieldCheck,
   Users,
@@ -19,6 +20,7 @@ import {
 import { ADMIN_NAV_ITEMS, NAV_GROUPS, type AdminNavItem } from '../config/navigation';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import type { AdminSectionId } from '../types/admin';
+import { PwaStatusBanners } from './PwaStatusBanners';
 
 const SECTION_ICONS: Record<AdminSectionId, React.ComponentType<{ className?: string }>> = {
   dashboard: LayoutDashboard,
@@ -33,6 +35,14 @@ const SECTION_ICONS: Record<AdminSectionId, React.ComponentType<{ className?: st
   activity_logs: Activity,
   settings: Settings,
 };
+
+const QUEUE_SECTION_IDS: ReadonlySet<AdminSectionId> = new Set([
+  'approval_verification',
+  'pending_properties',
+  'approved_properties',
+  'rejected_properties',
+  'properties',
+]);
 
 interface AdminLayoutProps {
   activeSection: AdminSectionId;
@@ -63,8 +73,14 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
     }
   };
 
+  const isQueueActive = QUEUE_SECTION_IDS.has(activeSection);
+  const isMoreSectionActive =
+    activeSection === 'users' ||
+    activeSection === 'analytics' ||
+    activeSection === 'activity_logs';
+
   const renderSidebarContent = () => (
-    <div className="flex h-full flex-col bg-white">
+    <div className="flex h-full flex-col bg-white safe-area-pt safe-area-pb">
       {/* Sidebar Brand */}
       <div className="flex h-16 items-center justify-between border-b border-[#E4E4E7] px-5">
         <div className="flex items-center gap-2.5">
@@ -76,7 +92,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
               OUT<span className="text-[#D32F2F]">BROKER</span>
             </div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-[#D32F2F]">
-              Admin Console
+              OUTBROKER ADMIN
             </div>
           </div>
         </div>
@@ -84,7 +100,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
           type="button"
           onClick={() => setMobileMenuOpen(false)}
           aria-label="Close navigation menu"
-          className="rounded-lg p-1.5 text-[#52525B] hover:bg-[#F4F4F5] lg:hidden"
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#52525B] hover:bg-[#F4F4F5] lg:hidden"
         >
           <X className="h-5 w-5" />
         </button>
@@ -110,7 +126,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
                         onClick={() => handleNavClick(item.id)}
                         data-testid={`nav-${item.id}`}
                         aria-current={isActive ? 'page' : undefined}
-                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm font-medium transition ${
+                        className={`flex min-h-[44px] w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm font-medium transition ${
                           isActive
                             ? 'bg-[#FFEBEE] text-[#D32F2F]'
                             : 'text-[#3F3F46] hover:bg-[#F4F4F5] hover:text-[#18181B]'
@@ -157,7 +173,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
             type="button"
             onClick={() => setShowLogoutConfirm(true)}
             data-testid="sidebar-logout-button"
-            className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#E4E4E7] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#D32F2F] hover:text-[#D32F2F]"
+            className="mt-3 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg border border-[#E4E4E7] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#D32F2F] hover:text-[#D32F2F]"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
             Sign Out
@@ -174,11 +190,17 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
         {renderSidebarContent()}
       </aside>
 
-      {/* Mobile Slide-Over Drawer */}
+      {/* Mobile Slide-Over Drawer (Full 11 Modules) */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true">
+        <div
+          className="fixed inset-0 z-40 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="All administrator modules"
+          data-testid="mobile-nav-drawer"
+        >
           <div
-            className="fixed inset-0 bg-black/40"
+            className="fixed inset-0 bg-black/45"
             onClick={() => setMobileMenuOpen(false)}
           />
           <div className="relative z-50 flex w-72 max-w-[85vw] flex-col shadow-xl">
@@ -189,22 +211,28 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#E4E4E7] bg-white px-4 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#E4E4E7] bg-white px-4 sm:px-6 safe-area-pt">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="rounded-lg p-2 text-[#52525B] hover:bg-[#F4F4F5] lg:hidden"
+              data-testid="mobile-menu-button"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#52525B] hover:bg-[#F4F4F5] lg:hidden"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="min-w-0">
-              <h1 className="truncate text-lg font-bold text-[#18181B]">{currentNav.label}</h1>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#D32F2F] lg:hidden">
+                OUTBROKER ADMIN
+              </p>
+              <h1 className="truncate text-base font-bold text-[#18181B] sm:text-lg">
+                {currentNav.label}
+              </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3">
             <span
               className={`hidden sm:inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
                 backendHealth
@@ -223,7 +251,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
               type="button"
               onClick={() => setShowLogoutConfirm(true)}
               data-testid="topbar-logout-button"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#D32F2F] hover:text-[#D32F2F]"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#D32F2F] hover:text-[#D32F2F]"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               Sign Out
@@ -231,8 +259,93 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">{children}</main>
+        {/* PWA Offline, Safe Update & Android Install Banners */}
+        <PwaStatusBanners />
+
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 pb-24 sm:p-6 lg:pb-6">{children}</main>
       </div>
+
+      {/* Fixed 5-Item Mobile Bottom Navigation Bar (< 1024px) */}
+      <nav
+        aria-label="Mobile primary navigation"
+        data-testid="mobile-bottom-nav"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E4E4E7] bg-white/95 backdrop-blur-sm safe-area-pb lg:hidden"
+      >
+        <div className="grid grid-cols-5">
+          <button
+            type="button"
+            onClick={() => handleNavClick('dashboard')}
+            data-testid="bottom-nav-dashboard"
+            aria-current={activeSection === 'dashboard' ? 'page' : undefined}
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+              activeSection === 'dashboard'
+                ? 'text-[#D32F2F]'
+                : 'text-[#52525B] hover:text-[#18181B]'
+            }`}
+          >
+            <LayoutDashboard className="h-5 w-5" aria-hidden="true" />
+            <span>Overview</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleNavClick('approval_verification')}
+            data-testid="bottom-nav-queue"
+            aria-current={isQueueActive ? 'page' : undefined}
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+              isQueueActive ? 'text-[#D32F2F]' : 'text-[#52525B] hover:text-[#18181B]'
+            }`}
+          >
+            <FileCheck2 className="h-5 w-5" aria-hidden="true" />
+            <span>Queue</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleNavClick('reported_properties')}
+            data-testid="bottom-nav-reports"
+            aria-current={activeSection === 'reported_properties' ? 'page' : undefined}
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+              activeSection === 'reported_properties'
+                ? 'text-[#D32F2F]'
+                : 'text-[#52525B] hover:text-[#18181B]'
+            }`}
+          >
+            <Flag className="h-5 w-5" aria-hidden="true" />
+            <span>Reports</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleNavClick('settings')}
+            data-testid="bottom-nav-settings"
+            aria-current={activeSection === 'settings' ? 'page' : undefined}
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+              activeSection === 'settings'
+                ? 'text-[#D32F2F]'
+                : 'text-[#52525B] hover:text-[#18181B]'
+            }`}
+          >
+            <Settings className="h-5 w-5" aria-hidden="true" />
+            <span>Settings</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            data-testid="bottom-nav-more"
+            aria-expanded={mobileMenuOpen}
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+              mobileMenuOpen || isMoreSectionActive
+                ? 'text-[#D32F2F]'
+                : 'text-[#52525B] hover:text-[#18181B]'
+            }`}
+          >
+            <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
 
       {/* Sign Out Confirmation Modal */}
       {showLogoutConfirm && (
@@ -242,7 +355,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
           aria-modal="true"
           aria-labelledby="logout-modal-title"
         >
-          <div className="w-full max-w-sm rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
             <h2 id="logout-modal-title" className="text-lg font-bold text-[#18181B]">
               Sign Out of Admin Console?
             </h2>
@@ -254,7 +367,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
                 type="button"
                 onClick={() => setShowLogoutConfirm(false)}
                 disabled={isLoggingOut}
-                className="rounded-lg border border-[#E4E4E7] px-4 py-2 text-sm font-semibold text-[#3F3F46] hover:bg-[#F4F4F5]"
+                className="min-h-[44px] rounded-lg border border-[#E4E4E7] px-4 py-2 text-sm font-semibold text-[#3F3F46] hover:bg-[#F4F4F5]"
               >
                 Cancel
               </button>
@@ -263,7 +376,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
                 onClick={handleConfirmLogout}
                 disabled={isLoggingOut}
                 data-testid="confirm-logout-button"
-                className="rounded-lg bg-[#D32F2F] px-4 py-2 text-sm font-semibold text-white hover:bg-[#B71C1C] disabled:opacity-60"
+                className="min-h-[44px] rounded-lg bg-[#D32F2F] px-4 py-2 text-sm font-semibold text-white hover:bg-[#B71C1C] disabled:opacity-60"
               >
                 {isLoggingOut ? 'Signing Out...' : 'Confirm Sign Out'}
               </button>

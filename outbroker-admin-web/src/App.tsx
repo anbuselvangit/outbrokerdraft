@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { AdminLayout } from './components/AdminLayout';
+import { PwaStatusBanners } from './components/PwaStatusBanners';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
+import { AdminOperationGuardProvider } from './context/AdminOperationGuardContext';
 import { ActivityLogsPage } from './pages/ActivityLogsPage';
 import { AdminDashboardOverview } from './pages/AdminDashboardOverview';
 import { AdminLoginPage } from './pages/AdminLoginPage';
@@ -40,15 +42,49 @@ const QUEUE_SECTIONS: Record<
   },
 };
 
+const VALID_SHORTCUT_SECTIONS: ReadonlySet<AdminSectionId> = new Set([
+  'dashboard',
+  'users',
+  'properties',
+  'approval_verification',
+  'pending_properties',
+  'approved_properties',
+  'rejected_properties',
+  'reported_properties',
+  'analytics',
+  'activity_logs',
+  'settings',
+]);
+
+function readInitialShortcutSection(): AdminSectionId {
+  if (typeof window === 'undefined') return 'dashboard';
+  const param = new URLSearchParams(window.location.search).get('section') as AdminSectionId | null;
+  if (param && VALID_SHORTCUT_SECTIONS.has(param)) {
+    return param;
+  }
+  return 'dashboard';
+}
+
 function AdminPortalRouter() {
-  const { isBootstrapping, isAuthenticated, setupStatus } = useAdminAuth();
-  const [activeSection, setActiveSection] = useState<AdminSectionId>('dashboard');
+  const { isBootstrapping, isAuthenticated, setupStatus, sessionKey } = useAdminAuth();
+  const [activeSection, setActiveSection] = useState<AdminSectionId>(() =>
+    readInitialShortcutSection()
+  );
   const [queueFilter, setQueueFilter] = useState<{
     status: ApprovalStatusFilter;
     documentStatus: string;
   }>({ status: 'PENDING_APPROVAL', documentStatus: 'ALL' });
   const [reviewPropertyId, setReviewPropertyId] = useState<number | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
+
+  // Immediately clear any selected property dossier or navigation state when session ends (logout / 401 / 403).
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setReviewPropertyId(null);
+      setActiveSection(readInitialShortcutSection());
+      setQueueFilter({ status: 'PENDING_APPROVAL', documentStatus: 'ALL' });
+    }
+  }, [isAuthenticated, sessionKey]);
 
   if (isBootstrapping) {
     return (
@@ -64,10 +100,12 @@ function AdminPortalRouter() {
   }
 
   if (!isAuthenticated) {
-    if (setupStatus?.setupRequired) {
-      return <AdminSetupPage />;
-    }
-    return <AdminLoginPage />;
+    return (
+      <div className="min-h-screen bg-[#F8F9FA]">
+        <PwaStatusBanners />
+        {setupStatus?.setupRequired ? <AdminSetupPage /> : <AdminLoginPage />}
+      </div>
+    );
   }
 
   const handleSelectSection = (section: AdminSectionId) => {
@@ -107,7 +145,11 @@ function AdminPortalRouter() {
   const queueConfig = QUEUE_SECTIONS[activeSection];
 
   return (
-    <AdminLayout activeSection={activeSection} onSelectSection={handleSelectSection}>
+    <AdminLayout
+      key={sessionKey}
+      activeSection={activeSection}
+      onSelectSection={handleSelectSection}
+    >
       {reviewPropertyId !== null ? (
         <PropertyReviewPage
           propertyId={reviewPropertyId}
@@ -149,9 +191,11 @@ function AdminPortalRouter() {
 
 export function App() {
   return (
-    <AdminAuthProvider>
-      <AdminPortalRouter />
-    </AdminAuthProvider>
+    <AdminOperationGuardProvider>
+      <AdminAuthProvider>
+        <AdminPortalRouter />
+      </AdminAuthProvider>
+    </AdminOperationGuardProvider>
   );
 }
 

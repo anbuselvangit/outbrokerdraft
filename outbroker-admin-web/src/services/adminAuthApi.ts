@@ -10,7 +10,10 @@ import { apiRequest } from './apiClient';
 
 export const adminAuthApi = {
   async checkHealth(): Promise<HealthPayload> {
-    const envelope = await apiRequest<HealthPayload>('/health', { method: 'GET' });
+    const envelope = await apiRequest<HealthPayload>('/health', {
+      method: 'GET',
+      skipAuthHandling: true,
+    });
     if (!envelope.data) {
       throw new Error('Health check returned no payload.');
     }
@@ -20,6 +23,7 @@ export const adminAuthApi = {
   async getSetupStatus(): Promise<SetupStatusResponse> {
     const envelope = await apiRequest<SetupStatusResponse>('/admin/auth/setup-status', {
       method: 'GET',
+      skipAuthHandling: true,
     });
     if (!envelope.data) {
       throw new Error('Setup status payload missing.');
@@ -33,6 +37,7 @@ export const adminAuthApi = {
       method: 'POST',
       body,
       headers: setupSecret ? { 'X-Admin-Setup-Secret': setupSecret } : undefined,
+      skipAuthHandling: true,
     });
     if (!envelope.data) {
       throw new Error('Admin setup did not return a session.');
@@ -44,6 +49,7 @@ export const adminAuthApi = {
     const envelope = await apiRequest<AdminSessionResponse>('/admin/auth/login', {
       method: 'POST',
       body: payload,
+      skipAuthHandling: true,
     });
     if (!envelope.data) {
       throw new Error('Admin login did not return a session.');
@@ -55,6 +61,7 @@ export const adminAuthApi = {
     const envelope = await apiRequest<AdminSessionResponse>('/admin/auth/refresh', {
       method: 'POST',
       body: { refreshToken },
+      skipAuthHandling: true,
     });
     if (!envelope.data) {
       throw new Error('Token refresh did not return a session.');
@@ -93,6 +100,7 @@ export const adminAuthApi = {
       method: 'POST',
       accessToken,
       body: { refreshToken: refreshToken ?? null },
+      skipAuthHandling: true,
     });
   },
 };

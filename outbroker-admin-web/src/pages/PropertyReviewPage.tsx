@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { DocumentStatusBadge, PropertyStatusBadge } from '../components/StatusBadges';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { useActiveOperationGuard } from '../context/AdminOperationGuardContext';
 import { adminApprovalApi } from '../services/adminApprovalApi';
 import { ApiClientError } from '../services/apiClient';
 import type {
@@ -99,6 +100,12 @@ export function PropertyReviewPage({
   // Signed document preview modal state
   const [signedPreview, setSignedPreview] = useState<SignedDocumentAccess | null>(null);
   const [loadingDocId, setLoadingDocId] = useState<number | null>(null);
+
+  // Defer PWA Service Worker update reloads while any approval/document mutation or modal is active.
+  useActiveOperationGuard(
+    isMutating || propertyModal !== null || docModal !== null || loadingDocId !== null,
+    'Property approval or document verification'
+  );
 
   const loadDetail = useCallback(async () => {
     if (!accessToken) return;
@@ -1171,7 +1178,7 @@ export function PropertyReviewPage({
           aria-labelledby="property-decision-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="w-full max-w-lg rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3
@@ -1301,7 +1308,7 @@ export function PropertyReviewPage({
           aria-labelledby="document-decision-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="w-full max-w-lg rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3
@@ -1413,7 +1420,7 @@ export function PropertyReviewPage({
           aria-labelledby="signed-preview-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="w-full max-w-2xl rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between gap-3 border-b border-[#E4E4E7] pb-3">
               <div>
                 <h3 id="signed-preview-title" className="text-base font-bold text-[#18181B]">

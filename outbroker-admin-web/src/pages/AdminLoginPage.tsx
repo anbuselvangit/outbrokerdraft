@@ -5,7 +5,15 @@ import { useAdminAuth } from '../context/AdminAuthContext';
 import { ApiClientError, getApiBaseUrl } from '../services/apiClient';
 
 export function AdminLoginPage() {
-  const { login, backendHealth, backendError, recheckBackend, setupStatus } = useAdminAuth();
+  const {
+    login,
+    backendHealth,
+    backendError,
+    recheckBackend,
+    setupStatus,
+    sessionNotice,
+    clearSessionNotice,
+  } = useAdminAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -27,6 +35,7 @@ export function AdminLoginPage() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
+    clearSessionNotice();
 
     const trimmedEmail = email.trim();
     let valid = true;
@@ -64,7 +73,7 @@ export function AdminLoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex flex-col justify-between px-4 py-8 sm:px-6">
+    <div className="min-h-screen bg-[#F8F9FA] flex flex-col justify-between px-4 py-8 sm:px-6 safe-area-pt safe-area-pb">
       <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
         {/* Brand Header */}
         <div className="mb-6 text-center">
@@ -76,7 +85,7 @@ export function AdminLoginPage() {
               OUT<span className="text-[#D32F2F]">BROKER</span>
             </span>
             <span className="rounded-full bg-[#FFEBEE] px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-[#D32F2F]">
-              Admin
+              ADMIN
             </span>
           </div>
           <p className="mt-1.5 text-sm text-[#52525B]">
@@ -107,7 +116,7 @@ export function AdminLoginPage() {
             type="button"
             onClick={handleRetryBackend}
             disabled={isCheckingBackend}
-            className="ml-2 inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 font-semibold text-[#D32F2F] hover:bg-[#FFEBEE] disabled:opacity-50"
+            className="ml-2 inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-md px-2.5 py-1 font-semibold text-[#D32F2F] hover:bg-[#FFEBEE] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isCheckingBackend ? 'animate-spin' : ''}`} />
             Check
@@ -122,6 +131,17 @@ export function AdminLoginPage() {
               Restricted to verified <span className="font-semibold text-[#18181B]">ADMIN</span> accounts. Tenant, Buyer, and Owner logins are not permitted here.
             </p>
           </div>
+
+          {sessionNotice && !submitError && (
+            <div
+              role="status"
+              data-testid="admin-session-notice"
+              className="mb-4 flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-950"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>{sessionNotice}</span>
+            </div>
+          )}
 
           {backendError && !submitError && (
             <div
@@ -158,6 +178,7 @@ export function AdminLoginPage() {
                   setEmail(e.target.value);
                   setEmailError(undefined);
                   setSubmitError(null);
+                  if (sessionNotice) clearSessionNotice();
                 }}
                 placeholder="admin@yourdomain.com"
                 disabled={isSubmitting}

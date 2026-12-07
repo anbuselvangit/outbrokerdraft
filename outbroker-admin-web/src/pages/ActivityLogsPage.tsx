@@ -9,12 +9,14 @@ import {
   Search,
 } from 'lucide-react';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { useIsMobileViewport } from '../hooks/useIsMobileViewport';
 import { adminGovernanceApi } from '../services/adminGovernanceApi';
 import type { AdminActivityLogRow, PagedResponse } from '../types/admin';
 import { formatAdminDateTime, formatExactUtc } from '../utils/dateFormat';
 
 export function ActivityLogsPage({ refreshSignal }: { refreshSignal: number }) {
   const { accessToken } = useAdminAuth();
+  const isMobile = useIsMobileViewport();
   const [search, setSearch] = useState('');
   const [targetType, setTargetType] = useState('ALL');
   const [actionType, setActionType] = useState('ALL');
@@ -156,65 +158,103 @@ export function ActivityLogsPage({ refreshSignal }: { refreshSignal: number }) {
       )}
 
       <section className="overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[920px] border-collapse text-left text-sm" data-testid="activity-logs-table">
-            <thead>
-              <tr className="border-b border-[#E4E4E7] bg-[#F8F9FA] text-[11px] font-bold uppercase tracking-wider text-[#52525B]">
-                <th className="px-4 py-3">Log ID</th>
-                <th className="px-4 py-3">Admin</th>
-                <th className="px-4 py-3">Action</th>
-                <th className="px-4 py-3">Target</th>
-                <th className="px-4 py-3">Audit Summary</th>
-                <th className="px-4 py-3">Timestamp (Local &amp; Exact UTC)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E4E4E7]">
-              {isLoading ? (
-                Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i}>
-                    <td colSpan={6} className="px-4 py-3.5">
-                      <div className="h-5 w-full animate-pulse rounded bg-[#F4F4F5]" />
-                    </td>
-                  </tr>
-                ))
-              ) : rows.length > 0 ? (
-                rows.map((log) => (
-                  <tr key={log.id} className="hover:bg-[#F8F9FA]">
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-[#18181B]">
-                      AUD-{log.id}
-                    </td>
-                    <td className="px-4 py-3 text-xs font-medium text-[#18181B]">
-                      {log.adminEmail}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="inline-flex items-center gap-1 rounded bg-[#F4F4F5] px-2 py-0.5 font-mono text-[11px] font-bold text-[#18181B]">
-                        <ScrollText className="h-3 w-3 text-[#D32F2F]" />
-                        {log.actionType}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-[#52525B]">
+        {isMobile ? (
+          <div className="divide-y divide-[#E4E4E7]" data-testid="activity-logs-mobile-cards">
+            {isLoading ? (
+              <div className="space-y-3 p-4">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="h-24 animate-pulse rounded-xl bg-[#F4F4F5]" />
+                ))}
+              </div>
+            ) : rows.length > 0 ? (
+              rows.map((log) => (
+                <article key={log.id} className="space-y-2 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-bold text-[#18181B]">AUD-{log.id}</span>
+                    <span className="inline-flex items-center gap-1 rounded bg-[#F4F4F5] px-2 py-0.5 font-mono text-[10px] font-bold text-[#18181B]">
+                      <ScrollText className="h-3 w-3 text-[#D32F2F]" />
+                      {log.actionType}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#3F3F46]">{log.summary}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F8F9FA] px-2.5 py-1.5 text-[11px] text-[#52525B]">
+                    <span className="font-mono">
                       {log.targetType}
-                      {log.targetId != null ? ` #${log.targetId}` : ''}
-                    </td>
-                    <td className="max-w-md px-4 py-3 text-xs text-[#3F3F46]">{log.summary}</td>
-                    <td className="px-4 py-3 text-xs tabular-nums text-[#52525B]">
-                      <div>{formatAdminDateTime(log.createdAt)}</div>
-                      <div className="font-mono text-[10px] text-[#71717A]">
-                        {formatExactUtc(log.createdAt)}
-                      </div>
+                      {log.targetId != null ? ` #${log.targetId}` : ''} • {log.adminEmail}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#71717A]">
+                      {formatExactUtc(log.createdAt)}
+                    </span>
+                  </div>
+                </article>
+              ))
+            ) : (
+              <div className="px-6 py-12 text-center text-sm text-[#52525B]">
+                No audit log entries matched your current filter.
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[920px] border-collapse text-left text-sm" data-testid="activity-logs-table">
+              <thead>
+                <tr className="border-b border-[#E4E4E7] bg-[#F8F9FA] text-[11px] font-bold uppercase tracking-wider text-[#52525B]">
+                  <th className="px-4 py-3">Log ID</th>
+                  <th className="px-4 py-3">Admin</th>
+                  <th className="px-4 py-3">Action</th>
+                  <th className="px-4 py-3">Target</th>
+                  <th className="px-4 py-3">Audit Summary</th>
+                  <th className="px-4 py-3">Timestamp (Local &amp; Exact UTC)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E4E4E7]">
+                {isLoading ? (
+                  Array.from({ length: 5 }).map((_, i) => (
+                    <tr key={i}>
+                      <td colSpan={6} className="px-4 py-3.5">
+                        <div className="h-5 w-full animate-pulse rounded bg-[#F4F4F5]" />
+                      </td>
+                    </tr>
+                  ))
+                ) : rows.length > 0 ? (
+                  rows.map((log) => (
+                    <tr key={log.id} className="hover:bg-[#F8F9FA]">
+                      <td className="px-4 py-3 font-mono text-xs font-bold text-[#18181B]">
+                        AUD-{log.id}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium text-[#18181B]">
+                        {log.adminEmail}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="inline-flex items-center gap-1 rounded bg-[#F4F4F5] px-2 py-0.5 font-mono text-[11px] font-bold text-[#18181B]">
+                          <ScrollText className="h-3 w-3 text-[#D32F2F]" />
+                          {log.actionType}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-[#52525B]">
+                        {log.targetType}
+                        {log.targetId != null ? ` #${log.targetId}` : ''}
+                      </td>
+                      <td className="max-w-md px-4 py-3 text-xs text-[#3F3F46]">{log.summary}</td>
+                      <td className="px-4 py-3 text-xs tabular-nums text-[#52525B]">
+                        <div>{formatAdminDateTime(log.createdAt)}</div>
+                        <div className="font-mono text-[10px] text-[#71717A]">
+                          {formatExactUtc(log.createdAt)}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="px-6 py-12 text-center text-sm text-[#52525B]">
+                      No audit log entries matched your current filter.
                     </td>
                   </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-sm text-[#52525B]">
-                    No audit log entries matched your current filter.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         <div className="flex items-center justify-between border-t border-[#E4E4E7] bg-[#F8F9FA] px-5 py-3 text-xs text-[#52525B]">
           <span>

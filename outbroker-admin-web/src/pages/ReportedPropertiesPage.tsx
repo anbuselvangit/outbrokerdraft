@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { PropertyStatusBadge } from '../components/StatusBadges';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { useActiveOperationGuard } from '../context/AdminOperationGuardContext';
+import { useIsMobileViewport } from '../hooks/useIsMobileViewport';
 import { adminGovernanceApi } from '../services/adminGovernanceApi';
 import type { PagedResponse, PropertyReportRow } from '../types/admin';
 import { formatAdminDateTime, formatExactUtc } from '../utils/dateFormat';
@@ -26,6 +28,7 @@ export function ReportedPropertiesPage({
   refreshSignal,
 }: ReportedPropertiesPageProps) {
   const { accessToken } = useAdminAuth();
+  const isMobile = useIsMobileViewport();
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'RESOLVED' | 'DISMISSED'>('OPEN');
   const [page, setPage] = useState(0);
   const [data, setData] = useState<PagedResponse<PropertyReportRow> | null>(null);
@@ -39,6 +42,8 @@ export function ReportedPropertiesPage({
   const [suspendListing, setSuspendListing] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  useActiveOperationGuard(activeReport !== null || isSaving, 'Property report resolution');
 
   const loadReports = useCallback(async () => {
     if (!accessToken) return;
@@ -180,125 +185,220 @@ export function ReportedPropertiesPage({
       )}
 
       <section className="overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[960px] border-collapse text-left text-sm" data-testid="reports-table">
-            <thead>
-              <tr className="border-b border-[#E4E4E7] bg-[#F8F9FA] text-[11px] font-bold uppercase tracking-wider text-[#52525B]">
-                <th className="px-4 py-3">Report</th>
-                <th className="px-4 py-3">Property</th>
-                <th className="px-4 py-3">Reporter</th>
-                <th className="px-4 py-3">Category &amp; Details</th>
-                <th className="px-4 py-3">Submitted (UTC)</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E4E4E7]">
-              {isLoading ? (
-                Array.from({ length: 3 }).map((_, i) => (
-                  <tr key={i}>
-                    <td colSpan={7} className="px-4 py-4">
-                      <div className="h-5 w-full animate-pulse rounded bg-[#F4F4F5]" />
-                    </td>
-                  </tr>
-                ))
-              ) : rows.length > 0 ? (
-                rows.map((r) => (
-                  <tr key={r.id} className="hover:bg-[#F8F9FA]">
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-[#18181B]">
-                      RPT-{r.id}
-                    </td>
-                    <td className="px-4 py-3">
+        {isMobile ? (
+          <div className="divide-y divide-[#E4E4E7]" data-testid="reports-mobile-cards">
+            {isLoading ? (
+              <div className="space-y-3 p-4">
+                {Array.from({ length: 2 }).map((_, i) => (
+                  <div key={i} className="h-32 animate-pulse rounded-xl bg-[#F4F4F5]" />
+                ))}
+              </div>
+            ) : rows.length > 0 ? (
+              rows.map((r) => (
+                <article key={r.id} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-xs font-bold text-[#18181B]">RPT-{r.id}</span>
+                        <span className="rounded bg-[#FFEBEE] px-2 py-0.5 text-[10px] font-bold text-[#B71C1C]">
+                          {r.reasonCategory}
+                        </span>
+                      </div>
                       <button
                         type="button"
                         onClick={() => onReviewProperty(r.propertyId)}
-                        className="text-left font-semibold text-[#D32F2F] hover:underline"
+                        className="mt-1 text-left text-sm font-bold text-[#D32F2F] hover:underline"
                       >
                         PROP-{r.propertyId}: {r.propertyTitle}
                       </button>
-                      <div className="mt-1">
-                        <PropertyStatusBadge status={r.propertyStatus} />
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="font-medium text-[#18181B]">{r.reporterName}</div>
-                      <div className="text-xs text-[#52525B]">{r.reporterEmail}</div>
-                    </td>
-                    <td className="max-w-xs px-4 py-3">
-                      <span className="inline-block rounded bg-[#FFEBEE] px-2 py-0.5 text-[11px] font-bold text-[#B71C1C]">
-                        {r.reasonCategory}
-                      </span>
-                      <p className="mt-1 text-xs text-[#3F3F46]">{r.details}</p>
-                      {r.resolutionNote && (
-                        <p className="mt-1 text-[11px] text-emerald-700">
-                          <strong>Resolution:</strong> {r.resolutionNote}
-                        </p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-xs tabular-nums text-[#52525B]">
-                      <div>{formatAdminDateTime(r.createdAt)}</div>
-                      <div className="font-mono text-[10px] text-[#71717A]">
-                        {formatExactUtc(r.createdAt)}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                          r.status === 'OPEN'
-                            ? 'bg-amber-50 text-amber-800'
-                            : r.status === 'RESOLVED'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-zinc-100 text-zinc-700'
-                        }`}
-                      >
-                        {r.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="flex justify-end gap-1.5">
+                    </div>
+                    <span
+                      className={`shrink-0 inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                        r.status === 'OPEN'
+                          ? 'bg-amber-50 text-amber-800'
+                          : r.status === 'RESOLVED'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-zinc-100 text-zinc-700'
+                      }`}
+                    >
+                      {r.status}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-[#3F3F46]">{r.details}</p>
+                  {r.resolutionNote && (
+                    <p className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800">
+                      <strong>Resolution:</strong> {r.resolutionNote}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F8F9FA] px-3 py-2 text-[11px] text-[#52525B]">
+                    <span>
+                      Reporter: <strong className="text-[#18181B]">{r.reporterName}</strong>
+                    </span>
+                    <span className="font-mono text-[10px]">{formatExactUtc(r.createdAt)}</span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onReviewProperty(r.propertyId)}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-xs font-semibold text-[#18181B]"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Inspect
+                    </button>
+                    {r.status === 'OPEN' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openResolveModal(r, 'RESOLVED')}
+                          data-testid={`resolve-report-btn-${r.id}`}
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-lg bg-[#D32F2F] px-3 py-2 text-xs font-semibold text-white hover:bg-[#B71C1C]"
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          Resolve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openResolveModal(r, 'DISMISSED')}
+                          data-testid={`dismiss-report-btn-${r.id}`}
+                          className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-xs font-semibold text-[#52525B]"
+                        >
+                          Dismiss
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </article>
+              ))
+            ) : (
+              <div className="px-6 py-12 text-center text-sm text-[#52525B]">
+                No property reports found for the selected status filter.
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[960px] border-collapse text-left text-sm" data-testid="reports-table">
+              <thead>
+                <tr className="border-b border-[#E4E4E7] bg-[#F8F9FA] text-[11px] font-bold uppercase tracking-wider text-[#52525B]">
+                  <th className="px-4 py-3">Report</th>
+                  <th className="px-4 py-3">Property</th>
+                  <th className="px-4 py-3">Reporter</th>
+                  <th className="px-4 py-3">Category &amp; Details</th>
+                  <th className="px-4 py-3">Submitted (UTC)</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E4E4E7]">
+                {isLoading ? (
+                  Array.from({ length: 3 }).map((_, i) => (
+                    <tr key={i}>
+                      <td colSpan={7} className="px-4 py-4">
+                        <div className="h-5 w-full animate-pulse rounded bg-[#F4F4F5]" />
+                      </td>
+                    </tr>
+                  ))
+                ) : rows.length > 0 ? (
+                  rows.map((r) => (
+                    <tr key={r.id} className="hover:bg-[#F8F9FA]">
+                      <td className="px-4 py-3 font-mono text-xs font-bold text-[#18181B]">
+                        RPT-{r.id}
+                      </td>
+                      <td className="px-4 py-3">
                         <button
                           type="button"
                           onClick={() => onReviewProperty(r.propertyId)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#E4E4E7] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#18181B] hover:border-[#D32F2F]"
+                          className="text-left font-semibold text-[#D32F2F] hover:underline"
                         >
-                          <Eye className="h-3.5 w-3.5" />
-                          Inspect
+                          PROP-{r.propertyId}: {r.propertyTitle}
                         </button>
-                        {r.status === 'OPEN' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openResolveModal(r, 'RESOLVED')}
-                              data-testid={`resolve-report-btn-${r.id}`}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#D32F2F] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#B71C1C]"
-                            >
-                              <ShieldAlert className="h-3.5 w-3.5" />
-                              Resolve
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openResolveModal(r, 'DISMISSED')}
-                              data-testid={`dismiss-report-btn-${r.id}`}
-                              className="rounded-lg border border-[#E4E4E7] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#52525B] hover:bg-[#F4F4F5]"
-                            >
-                              Dismiss
-                            </button>
-                          </>
+                        <div className="mt-1">
+                          <PropertyStatusBadge status={r.propertyStatus} />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-[#18181B]">{r.reporterName}</div>
+                        <div className="text-xs text-[#52525B]">{r.reporterEmail}</div>
+                      </td>
+                      <td className="max-w-xs px-4 py-3">
+                        <span className="inline-block rounded bg-[#FFEBEE] px-2 py-0.5 text-[11px] font-bold text-[#B71C1C]">
+                          {r.reasonCategory}
+                        </span>
+                        <p className="mt-1 text-xs text-[#3F3F46]">{r.details}</p>
+                        {r.resolutionNote && (
+                          <p className="mt-1 text-[11px] text-emerald-700">
+                            <strong>Resolution:</strong> {r.resolutionNote}
+                          </p>
                         )}
-                      </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs tabular-nums text-[#52525B]">
+                        <div>{formatAdminDateTime(r.createdAt)}</div>
+                        <div className="font-mono text-[10px] text-[#71717A]">
+                          {formatExactUtc(r.createdAt)}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                            r.status === 'OPEN'
+                              ? 'bg-amber-50 text-amber-800'
+                              : r.status === 'RESOLVED'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-zinc-100 text-zinc-700'
+                          }`}
+                        >
+                          {r.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onReviewProperty(r.propertyId)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#E4E4E7] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#18181B] hover:border-[#D32F2F]"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            Inspect
+                          </button>
+                          {r.status === 'OPEN' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openResolveModal(r, 'RESOLVED')}
+                                data-testid={`resolve-report-btn-${r.id}`}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#D32F2F] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#B71C1C]"
+                              >
+                                <ShieldAlert className="h-3.5 w-3.5" />
+                                Resolve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openResolveModal(r, 'DISMISSED')}
+                                data-testid={`dismiss-report-btn-${r.id}`}
+                                className="rounded-lg border border-[#E4E4E7] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#52525B] hover:bg-[#F4F4F5]"
+                              >
+                                Dismiss
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={7} className="px-6 py-12 text-center text-sm text-[#52525B]">
+                      No property reports found for the selected status filter.
                     </td>
                   </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-sm text-[#52525B]">
-                    No property reports found for the selected status filter.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         <div className="flex items-center justify-between border-t border-[#E4E4E7] bg-[#F8F9FA] px-5 py-3 text-xs text-[#52525B]">
           <span>
@@ -334,7 +434,7 @@ export function ReportedPropertiesPage({
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between">
               <div>
                 <h3 className="text-lg font-bold text-[#18181B]">

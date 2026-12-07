@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { DocumentStatusBadge, PropertyStatusBadge } from '../components/StatusBadges';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { useIsMobileViewport } from '../hooks/useIsMobileViewport';
 import { adminApprovalApi } from '../services/adminApprovalApi';
 import { getApiBaseUrl } from '../services/apiClient';
 import type {
@@ -45,6 +46,7 @@ export function AdminDashboardOverview({
   refreshSignal,
 }: AdminDashboardOverviewProps) {
   const { admin, accessToken, backendHealth, refreshProfile, recheckBackend } = useAdminAuth();
+  const isMobile = useIsMobileViewport();
   const [summary, setSummary] = useState<AdminDashboardSummary | null>(null);
   const [isLoadingSummary, setIsLoadingSummary] = useState(true);
   const [summaryError, setSummaryError] = useState<string | null>(null);
@@ -269,7 +271,7 @@ export function AdminDashboardOverview({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {kpiCards.map((card) => {
             const Icon = card.icon;
             return (
@@ -328,90 +330,156 @@ export function AdminDashboardOverview({
           </button>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] border-collapse text-left text-sm" data-testid="overview-pending-table">
-            <thead>
-              <tr className="border-b border-[#E4E4E7] bg-[#F8F9FA] text-xs font-semibold uppercase tracking-wider text-[#52525B]">
-                <th className="px-4 py-3">Property ID</th>
-                <th className="px-4 py-3">Property Title</th>
-                <th className="px-4 py-3">Submitted By</th>
-                <th className="px-4 py-3">Location</th>
-                <th className="px-4 py-3">Submitted</th>
-                <th className="px-4 py-3">Waiting</th>
-                <th className="px-4 py-3">Documents</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E4E4E7]">
-              {isLoadingSummary ? (
-                Array.from({ length: 3 }).map((_, idx) => (
-                  <tr key={idx}>
-                    <td colSpan={9} className="px-4 py-3.5">
-                      <div className="h-5 w-full animate-pulse rounded bg-[#F4F4F5]" />
-                    </td>
-                  </tr>
-                ))
-              ) : summary && summary.recentPending.length > 0 ? (
-                summary.recentPending.map((item) => (
-                  <tr key={item.propertyId} className="hover:bg-[#F8F9FA]">
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-[#18181B]">
-                      PROP-{item.propertyId}
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-[#18181B]">
-                      <div className="max-w-[220px] truncate">{item.title}</div>
-                      <div className="text-xs font-normal text-[#52525B]">{item.propertyType}</div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="font-medium text-[#18181B]">{item.submittedByName}</div>
-                      <div className="text-xs text-[#52525B]">
-                        UID-{item.submitterId} • {item.submitterRole}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-[#3F3F46]">
-                      {item.locality}, {item.city}
-                    </td>
-                    <td className="px-4 py-3 text-xs tabular-nums text-[#3F3F46]">
-                      <div className="font-medium text-[#18181B]">{formatAdminDate(item.submittedAt)}</div>
-                      <div className="text-[#52525B]">{formatAdminTime(item.submittedAt)}</div>
-                    </td>
-                    <td className="px-4 py-3 text-xs font-semibold tabular-nums text-amber-800">
-                      {formatWaitingDuration(item.submittedAt)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-col gap-1">
-                        <span className="text-xs font-medium text-[#18181B]">
-                          {item.verifiedDocumentCount}/{item.documentCount} verified
-                        </span>
+        {isMobile ? (
+          <div className="divide-y divide-[#E4E4E7]" data-testid="overview-pending-mobile-cards">
+            {isLoadingSummary ? (
+              <div className="space-y-3 p-4">
+                {Array.from({ length: 2 }).map((_, idx) => (
+                  <div key={idx} className="h-28 animate-pulse rounded-xl bg-[#F4F4F5]" />
+                ))}
+              </div>
+            ) : summary && summary.recentPending.length > 0 ? (
+              summary.recentPending.map((item) => (
+                <article key={item.propertyId} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono text-xs font-bold text-[#52525B]">
+                        PROP-{item.propertyId}
+                      </span>
+                      <h4 className="truncate text-sm font-bold text-[#18181B]">{item.title}</h4>
+                      <p className="text-xs text-[#52525B]">
+                        {item.locality}, {item.city} • {item.propertyType.replace(/_/g, ' ')}
+                      </p>
+                    </div>
+                    <PropertyStatusBadge status={item.status} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F8F9FA] p-2.5 text-xs">
+                    <div>
+                      <span className="text-[#71717A]">Submitter</span>
+                      <p className="truncate font-semibold text-[#18181B]">{item.submittedByName}</p>
+                    </div>
+                    <div>
+                      <span className="text-[#71717A]">Waiting</span>
+                      <p className="font-semibold tabular-nums text-amber-800">
+                        {formatWaitingDuration(item.submittedAt)}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[#71717A]">Submitted</span>
+                      <p className="font-medium tabular-nums text-[#18181B]">
+                        {formatAdminDate(item.submittedAt)} {formatAdminTime(item.submittedAt)}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[#71717A]">Documents</span>
+                      <div className="mt-0.5">
                         <DocumentStatusBadge status={item.documentSummaryStatus} />
                       </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <PropertyStatusBadge status={item.status} />
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onReviewProperty(item.propertyId)}
-                        data-testid={`overview-review-btn-${item.propertyId}`}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#D32F2F] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#B71C1C]"
-                      >
-                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        Review
-                      </button>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onReviewProperty(item.propertyId)}
+                    data-testid={`overview-review-btn-${item.propertyId}`}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#D32F2F] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#B71C1C]"
+                  >
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                    Review Property
+                  </button>
+                </article>
+              ))
+            ) : (
+              <div className="px-4 py-8 text-center text-sm text-[#52525B]">
+                No properties are currently awaiting approval. New Android submissions will appear here automatically.
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[780px] border-collapse text-left text-sm" data-testid="overview-pending-table">
+              <thead>
+                <tr className="border-b border-[#E4E4E7] bg-[#F8F9FA] text-xs font-semibold uppercase tracking-wider text-[#52525B]">
+                  <th className="px-4 py-3">Property ID</th>
+                  <th className="px-4 py-3">Property Title</th>
+                  <th className="px-4 py-3">Submitted By</th>
+                  <th className="px-4 py-3">Location</th>
+                  <th className="px-4 py-3">Submitted</th>
+                  <th className="px-4 py-3">Waiting</th>
+                  <th className="px-4 py-3">Documents</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E4E4E7]">
+                {isLoadingSummary ? (
+                  Array.from({ length: 3 }).map((_, idx) => (
+                    <tr key={idx}>
+                      <td colSpan={9} className="px-4 py-3.5">
+                        <div className="h-5 w-full animate-pulse rounded bg-[#F4F4F5]" />
+                      </td>
+                    </tr>
+                  ))
+                ) : summary && summary.recentPending.length > 0 ? (
+                  summary.recentPending.map((item) => (
+                    <tr key={item.propertyId} className="hover:bg-[#F8F9FA]">
+                      <td className="px-4 py-3 font-mono text-xs font-bold text-[#18181B]">
+                        PROP-{item.propertyId}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-[#18181B]">
+                        <div className="max-w-[220px] truncate">{item.title}</div>
+                        <div className="text-xs font-normal text-[#52525B]">{item.propertyType}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-[#18181B]">{item.submittedByName}</div>
+                        <div className="text-xs text-[#52525B]">
+                          UID-{item.submitterId} • {item.submitterRole}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-[#3F3F46]">
+                        {item.locality}, {item.city}
+                      </td>
+                      <td className="px-4 py-3 text-xs tabular-nums text-[#3F3F46]">
+                        <div className="font-medium text-[#18181B]">{formatAdminDate(item.submittedAt)}</div>
+                        <div className="text-[#52525B]">{formatAdminTime(item.submittedAt)}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-semibold tabular-nums text-amber-800">
+                        {formatWaitingDuration(item.submittedAt)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col gap-1">
+                          <span className="text-xs font-medium text-[#18181B]">
+                            {item.verifiedDocumentCount}/{item.documentCount} verified
+                          </span>
+                          <DocumentStatusBadge status={item.documentSummaryStatus} />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <PropertyStatusBadge status={item.status} />
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onReviewProperty(item.propertyId)}
+                          data-testid={`overview-review-btn-${item.propertyId}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#D32F2F] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#B71C1C]"
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          Review
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={9} className="px-4 py-8 text-center text-sm text-[#52525B]">
+                      No properties are currently awaiting approval. New Android submissions will appear here automatically.
                     </td>
                   </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-sm text-[#52525B]">
-                    No properties are currently awaiting approval. New Android submissions will appear here automatically.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* Verified Session & Security Posture Cards */}

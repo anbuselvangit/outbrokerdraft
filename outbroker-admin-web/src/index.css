@@ -14,13 +14,27 @@
 }
 
 @layer base {
+  html {
+    overscroll-behavior-y: contain;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: var(--color-outbroker-canvas);
     color: var(--color-outbroker-ink);
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
   }
 }
+
+.safe-area-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-area-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
