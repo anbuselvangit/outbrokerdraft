@@ -1,0 +1,279 @@
+name: Update PROJECT_STATUS.md
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "PROJECT_STATUS.md"
+  workflow_dispatch:
+
+# Minimum necessary permissions: zero default access at workflow level.
+permissions: {}
+
+concurrency:
+  group: project-status-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-backend:
+    name: Verify Backend (Maven)
+    runs-on: ubuntu-latest
+    if: ${{ github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]') }}
+    permissions:
+      contents: read
+    outputs:
+      compile_status: ${{ steps.summary.outputs.compile_status }}
+      unit_status: ${{ steps.summary.outputs.unit_status }}
+      integration_status: ${{ steps.summary.outputs.integration_status }}
+      compile_detail: ${{ steps.summary.outputs.compile_detail }}
+      unit_detail: ${{ steps.summary.outputs.unit_detail }}
+      integration_detail: ${{ steps.summary.outputs.integration_detail }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: outbroker-backend/pom.xml
+
+      - name: Maven test-compile
+        id: compile
+        continue-on-error: true
+        run: mvn -B -f outbroker-backend/pom.xml test-compile
+
+      - name: Maven unit tests (excluding *IntegrationTest)
+        id: unit
+        if: ${{ steps.compile.outcome == 'success' }}
+        continue-on-error: true
+        run: mvn -B -f outbroker-backend/pom.xml test -Dtest='!*IntegrationTest' -DfailIfNoTests=false
+
+      - name: Maven PostgreSQL/Flyway integration tests (*IntegrationTest)
+        id: integration
+        if: ${{ steps.compile.outcome == 'success' }}
+        continue-on-error: true
+        run: mvn -B -f outbroker-backend/pom.xml test -Dtest='*IntegrationTest' -DfailIfNoTests=false
+
+      - name: Record honest backend verification outcomes
+        id: summary
+        if: always()
+        shell: bash
+        run: |
+          if [ "${{ steps.compile.outcome }}" = "success" ]; then
+            echo "compile_status=PASS" >> "$GITHUB_OUTPUT"
+            echo "compile_detail=mvn -B test-compile succeeded" >> "$GITHUB_OUTPUT"
+          else
+            echo "compile_status=FAIL" >> "$GITHUB_OUTPUT"
+            echo "compile_detail=mvn -B test-compile failed (check workflow logs)" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ "${{ steps.compile.outcome }}" != "success" ]; then
+            echo "unit_status=BLOCKED" >> "$GITHUB_OUTPUT"
+            echo "unit_detail=Blocked because mvn test-compile failed" >> "$GITHUB_OUTPUT"
+          elif [ "${{ steps.unit.outcome }}" = "success" ]; then
+            echo "unit_status=PASS" >> "$GITHUB_OUTPUT"
+            echo "unit_detail=mvn -B test (-Dtest=!*IntegrationTest) passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "unit_status=FAIL" >> "$GITHUB_OUTPUT"
+            echo "unit_detail=mvn -B test (-Dtest=!*IntegrationTest) failed" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ "${{ steps.compile.outcome }}" != "success" ]; then
+            echo "integration_status=BLOCKED" >> "$GITHUB_OUTPUT"
+            echo "integration_detail=Blocked because mvn test-compile failed" >> "$GITHUB_OUTPUT"
+          elif [ "${{ steps.integration.outcome }}" = "success" ]; then
+            echo "integration_status=PASS" >> "$GITHUB_OUTPUT"
+            echo "integration_detail=mvn -B test (-Dtest=*IntegrationTest) passed against Testcontainers" >> "$GITHUB_OUTPUT"
+          else
+            echo "integration_status=FAIL" >> "$GITHUB_OUTPUT"
+            echo "integration_detail=mvn -B test (-Dtest=*IntegrationTest) failed" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify-admin-web:
+    name: Verify Admin Web (Vitest + Vite)
+    runs-on: ubuntu-latest
+    if: ${{ github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]') }}
+    permissions:
+      contents: read
+    outputs:
+      test_status: ${{ steps.summary.outputs.test_status }}
+      build_status: ${{ steps.summary.outputs.build_status }}
+      test_detail: ${{ steps.summary.outputs.test_detail }}
+      build_detail: ${{ steps.summary.outputs.build_detail }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: outbroker-admin-web/package-lock.json
+
+      - name: Install dependencies
+        id: install
+        continue-on-error: true
+        working-directory: outbroker-admin-web
+        run: npm ci
+
+      - name: Run Vitest unit suite
+        id: test
+        if: ${{ steps.install.outcome == 'success' }}
+        continue-on-error: true
+        working-directory: outbroker-admin-web
+        run: npm test -- --run
+
+      - name: Run TypeScript + Vite production build
+        id: build
+        if: ${{ steps.install.outcome == 'success' }}
+        continue-on-error: true
+        working-directory: outbroker-admin-web
+        run: npm run build
+
+      - name: Record honest admin-web verification outcomes
+        id: summary
+        if: always()
+        shell: bash
+        run: |
+          if [ "${{ steps.install.outcome }}" != "success" ]; then
+            echo "test_status=BLOCKED" >> "$GITHUB_OUTPUT"
+            echo "test_detail=Blocked because npm ci failed" >> "$GITHUB_OUTPUT"
+            echo "build_status=BLOCKED" >> "$GITHUB_OUTPUT"
+            echo "build_detail=Blocked because npm ci failed" >> "$GITHUB_OUTPUT"
+          else
+            if [ "${{ steps.test.outcome }}" = "success" ]; then
+              echo "test_status=PASS" >> "$GITHUB_OUTPUT"
+              echo "test_detail=Vitest suite passed (mocked fetch layer)" >> "$GITHUB_OUTPUT"
+            else
+              echo "test_status=FAIL" >> "$GITHUB_OUTPUT"
+              echo "test_detail=Vitest suite failed (check workflow logs)" >> "$GITHUB_OUTPUT"
+            fi
+
+            if [ "${{ steps.build.outcome }}" = "success" ]; then
+              echo "build_status=PASS" >> "$GITHUB_OUTPUT"
+              echo "build_detail=tsc -b && vite build succeeded" >> "$GITHUB_OUTPUT"
+            else
+              echo "build_status=FAIL" >> "$GITHUB_OUTPUT"
+              echo "build_detail=tsc -b && vite build failed" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+  verify-android:
+    name: Verify Android (Gradle)
+    runs-on: ubuntu-latest
+    if: ${{ github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]') }}
+    permissions:
+      contents: read
+    outputs:
+      compile_status: ${{ steps.summary.outputs.compile_status }}
+      unit_status: ${{ steps.summary.outputs.unit_status }}
+      compile_detail: ${{ steps.summary.outputs.compile_detail }}
+      unit_detail: ${{ steps.summary.outputs.unit_detail }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew is executable
+        run: chmod +x ./gradlew
+
+      - name: Compile Android debug Kotlin
+        id: compile
+        continue-on-error: true
+        run: ./gradlew :app:compileDebugKotlin --no-daemon
+
+      - name: Run Android JVM & Robolectric unit tests
+        id: unit
+        if: ${{ steps.compile.outcome == 'success' }}
+        continue-on-error: true
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Record honest Android verification outcomes
+        id: summary
+        if: always()
+        shell: bash
+        run: |
+          if [ "${{ steps.compile.outcome }}" = "success" ]; then
+            echo "compile_status=PASS" >> "$GITHUB_OUTPUT"
+            echo "compile_detail=./gradlew :app:compileDebugKotlin succeeded" >> "$GITHUB_OUTPUT"
+          else
+            echo "compile_status=FAIL" >> "$GITHUB_OUTPUT"
+            echo "compile_detail=./gradlew :app:compileDebugKotlin failed" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ "${{ steps.compile.outcome }}" != "success" ]; then
+            echo "unit_status=BLOCKED" >> "$GITHUB_OUTPUT"
+            echo "unit_detail=Blocked because :app:compileDebugKotlin failed" >> "$GITHUB_OUTPUT"
+          elif [ "${{ steps.unit.outcome }}" = "success" ]; then
+            echo "unit_status=PASS" >> "$GITHUB_OUTPUT"
+            echo "unit_detail=./gradlew :app:testDebugUnitTest passed (JVM + Robolectric)" >> "$GITHUB_OUTPUT"
+          else
+            echo "unit_status=FAIL" >> "$GITHUB_OUTPUT"
+            echo "unit_detail=./gradlew :app:testDebugUnitTest failed" >> "$GITHUB_OUTPUT"
+          fi
+
+  update-status-doc:
+    name: Update PROJECT_STATUS.md
+    runs-on: ubuntu-latest
+    needs:
+      - verify-backend
+      - verify-admin-web
+      - verify-android
+    if: ${{ always() && github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]') }}
+    # Write permission granted ONLY to this final documentation-commit job.
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository with commit history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Refresh AUTO-STATUS blocks in PROJECT_STATUS.md
+        env:
+          BACKEND_COMPILE_STATUS: ${{ needs.verify-backend.outputs.compile_status }}
+          BACKEND_UNIT_STATUS: ${{ needs.verify-backend.outputs.unit_status }}
+          BACKEND_INTEGRATION_STATUS: ${{ needs.verify-backend.outputs.integration_status }}
+          BACKEND_COMPILE_DETAIL: ${{ needs.verify-backend.outputs.compile_detail }}
+          BACKEND_UNIT_DETAIL: ${{ needs.verify-backend.outputs.unit_detail }}
+          BACKEND_INTEGRATION_DETAIL: ${{ needs.verify-backend.outputs.integration_detail }}
+          ADMIN_WEB_TEST_STATUS: ${{ needs.verify-admin-web.outputs.test_status }}
+          ADMIN_WEB_BUILD_STATUS: ${{ needs.verify-admin-web.outputs.build_status }}
+          ADMIN_WEB_TEST_DETAIL: ${{ needs.verify-admin-web.outputs.test_detail }}
+          ADMIN_WEB_BUILD_DETAIL: ${{ needs.verify-admin-web.outputs.build_detail }}
+          ANDROID_COMPILE_STATUS: ${{ needs.verify-android.outputs.compile_status }}
+          ANDROID_UNIT_STATUS: ${{ needs.verify-android.outputs.unit_status }}
+          ANDROID_COMPILE_DETAIL: ${{ needs.verify-android.outputs.compile_detail }}
+          ANDROID_UNIT_DETAIL: ${{ needs.verify-android.outputs.unit_detail }}
+        run: node scripts/update-project-status.mjs
+
+      - name: Commit and push PROJECT_STATUS.md only if changed
+        shell: bash
+        run: |
+          if git diff --quiet -- PROJECT_STATUS.md; then
+            echo "PROJECT_STATUS.md is already up to date. Skipping commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PROJECT_STATUS.md
+          git commit -m "chore(docs): update PROJECT_STATUS.md [skip ci]"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
