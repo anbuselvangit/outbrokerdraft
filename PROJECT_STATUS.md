@@ -5,11 +5,13 @@
 <!-- AUTO-STATUS:META:START -->
 | Metadata Field | Value |
 | :--- | :--- |
-| **Report Last Updated (UTC)** | `2026-12-08T16:43:30Z` |
-| **Git Branch** | `main` (local cloud snapshot — no `.git` directory present) |
-| **Inspected Git Commit Hash** | `Unavailable in local workspace snapshot (auto-populated by GitHub Actions on push to main)` |
-| **Last Recorded Upstream Baseline Commit** | `0e374dde5b8ae7c152538434f113fb18983347cd` (`2026-12-07`, from `OUTBROKER_PHASE2_TEST_REPORT.md` — predates V5/V6/V7 work) |
-| **Update Source** | Customer Auth & Security Hardening Update + Fresh Local Verification (Android PASS; Backend BLOCKED locally) |
+| **Report Last Updated (UTC)** | `2026-12-08T16:55:30Z` |
+| **Git Branch** | `main` |
+| **Inspected Git Commit Hash** | `a7ce674a7d5c38a9dca3f5267feff640d4f4741b` |
+| **Inspected Commit Date (UTC)** | `2026-12-08T22:22:31+05:30` |
+| **Inspected Commit Author** | `Anbuselvan sundar` |
+| **Last Recorded Upstream Baseline Commit** | `0e374dde5b8ae7c152538434f113fb18983347cd` (`2026-12-07`, from `OUTBROKER_PHASE2_TEST_REPORT.md`) |
+| **Update Source** | [GitHub Actions Run #48111351539](https://github.com/anbuselvangit/outbrokerdraft/actions/runs/48111351539) |
 
 ### Component Versions (Parsed From Repository Manifests)
 
@@ -17,8 +19,8 @@
 | :--- | :--- | :--- |
 | **Backend Artifact** | `outbroker-backend/pom.xml` | `0.2.0-SNAPSHOT` (Spring Boot `3.4.2`, Java `21`) |
 | **Backend Runtime Tag** | `outbroker-backend/src/main/resources/application.yml` | `0.5.0-live-verification` |
-| **Admin Web Console** | `outbroker-admin-web/package.json` | `1.0.0` (React `19`, Vite `7.3`, TypeScript `5.8`, Vitest `5.1`) |
-| **Android Customer App** | `app/build.gradle.kts` | `versionName = "1.0"` (`versionCode = 1`, `applicationId = com.aistudio.outbroker.rqvknm`, `compileSdk = 36.1`, `minSdk = 24`) |
+| **Admin Web Console** | `outbroker-admin-web/package.json` | `1.0.0` (React `19.0.0`, Vite `7.3.0`, TypeScript `5.8.3`, Vitest `5.1.2`) |
+| **Android Customer App** | `app/build.gradle.kts` | `versionName = "1.0"` (`versionCode = 1`, `applicationId = com.aistudio.outbroker.rqvknm`, `compileSdk = 36`, `minSdk = 24`) |
 <!-- AUTO-STATUS:META:END -->
 
 ---
@@ -177,18 +179,18 @@ Every capability in this report is classified using five distinct, non-overlappi
 ## Testing and Build Status
 
 <!-- AUTO-STATUS:CI_EVIDENCE:START -->
-### Latest Verified Execution Summary (`2026-12-08T16:43:30Z` — Local Workspace Verification)
+### Latest Verified Execution Summary (`2026-12-08T16:55:30Z` — Automated CI Verification)
 
 | Suite / Check | Verification Tier | Status | Exact Executed Evidence / Constraint |
 | :--- | :--- | :--- | :--- |
-| **Android Build (`compile_applet`)** | Unit Tested (Build) | **PASS** | `Build succeeded - the applet is compiled` (`2026-12-08T16:40Z`, with Tink AEAD `1.15.0` & new auth screens) |
-| **Android JVM & Robolectric Tests (`./gradlew :app:testDebugUnitTest --rerun-tasks`)** | Unit Tested | **PASS** | `45/45` passed across 8 test classes (`0` failed, `0` skipped, `1m 25s`, `2026-12-08T16:42:14Z`) |
-| **Admin Web Vitest Suite (`npm --prefix outbroker-admin-web test -- --run`)** | Unit Tested (mocked `fetch`) | **PASS** | `19/19` passed across 6 test files (`13.03s` standalone, `2026-12-08T16:03:57Z`; unchanged in this pass) |
-| **Admin Web TypeScript & Production Build (`tsc -b && vite build`)** | Unit Tested (Build) | **PASS** | Built in `5.21s` (`1,627` modules; unchanged in this pass) |
-| **Backend Maven Compile (`mvn test-compile`)** | Not Tested | **BLOCKED** | `mvn` not installed in local cloud container; static audit also noted pre-existing compile errors in `ModeratorPermissionServiceTest.java` (automated in GitHub Actions) |
-| **Backend Unit Tests (`mvn test -Dtest='!*IntegrationTest'`)** | Not Tested | **BLOCKED** | `mvn` not installed in local cloud container (`CustomerAuthAndSecurityUnitTest.java` & existing suites not executed locally) |
-| **Backend PostgreSQL/Flyway Integration Tests (`CustomerAuthPostgresIntegrationTest`, `LiveVerificationPostgresIntegrationTest`)** | Integration Tested (Pending) | **BLOCKED** | `mvn` and `docker` not installed in local cloud container (automated in GitHub Actions) |
-| **End-to-End Runtime Verification (Android + Admin Web + Live Backend)** | Runtime Verified (Pending) | **NOT EXECUTED** | No Android emulator/ADB or running PostgreSQL/Spring Boot server in container |
+| **Android Kotlin Compile (`./gradlew :app:compileDebugKotlin`)** | Unit Tested (Build) | **PASS** | ./gradlew :app:compileDebugKotlin succeeded |
+| **Android JVM & Robolectric Tests (`./gradlew :app:testDebugUnitTest`)** | Unit Tested | **PASS** | ./gradlew :app:testDebugUnitTest passed (JVM + Robolectric) |
+| **Admin Web Vitest Suite (`npm test -- --run`)** | Unit Tested (mocked `fetch`) | **PASS** | Vitest suite passed (mocked fetch layer) |
+| **Admin Web Production Build (`tsc -b && vite build`)** | Unit Tested (Build) | **PASS** | tsc -b && vite build succeeded |
+| **Backend Maven Compile (`mvn -B test-compile`)** | Unit Tested (Build) | **FAIL** | mvn -B test-compile failed (check workflow logs) |
+| **Backend Unit Tests (`mvn -B test -Dtest=!*IntegrationTest`)** | Unit Tested | **BLOCKED** | Blocked because mvn test-compile failed |
+| **Backend Integration Tests (`mvn -B test -Dtest=*IntegrationTest`)** | Integration Tested | **BLOCKED** | Blocked because mvn test-compile failed |
+| **End-to-End Runtime Verification (Android + Admin Web + Live Backend)** | Runtime Verified | **NOT EXECUTED** | Requires live running Android client, Admin Web client, and deployed Spring Boot + PostgreSQL stack |
 <!-- AUTO-STATUS:CI_EVIDENCE:END -->
 
 ### Detailed Test Inventory by File
@@ -223,6 +225,7 @@ Every capability in this report is classified using five distinct, non-overlappi
 <!-- AUTO-STATUS:AUDIT_HISTORY:START -->
 | Date (UTC) | Commit SHA | Versions (Backend / Web / Android) | Backend CI | Admin Web CI | Android CI | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `2026-12-08T16:55:30Z` | `a7ce674` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `FAIL` (compile: FAIL, unit: BLOCKED) | `PASS` (test: PASS, build: PASS) | `PASS` (compile: PASS, unit: PASS) | Automated CI run #48111351539 (Integration: BLOCKED). |
 | `2026-12-08T16:43:30Z` | `local-snapshot` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `BLOCKED` (no `mvn`/`docker`) | `PASS` (`19/19` mocked + build, unchanged) | `PASS` (`45/45` unit + compile) | Implemented V7 migration, forgot/reset password, SMTP email OTP + verified-email gate, honest phone OTP, IP+account customer auth rate limiting, lat/lng bounds validation, `GET /properties/{id}`, Android Tink AEAD token encryption, removed demo accounts/quick-login, and added OTP & Forgot/Reset screens. |
 | `2026-12-08T16:04:11Z` | `local-snapshot` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `BLOCKED` (no `mvn`/`docker`) | `PASS` (`19/19` mocked + build) | `PASS` (`38/38` unit + compile) | Initial comprehensive repository audit; logged `BUG-01`–`BUG-08` and enabled GitHub Actions automation. |
 | `2026-12-07T00:00:00Z` | `0e374dd` | `0.2.0-SNAPSHOT` / `1.0.0` / `1.0` | `HISTORICAL` (Phase 2 report) | `HISTORICAL` (Phase 2 report) | `HISTORICAL` (Phase 2 report) | Baseline commit recorded in `OUTBROKER_PHASE2_TEST_REPORT.md` prior to V5/V6 live verification & moderator RBAC work. |
@@ -261,7 +264,16 @@ Every capability in this report is classified using five distinct, non-overlappi
 
 | Commit SHA | Date (UTC) | Author | Subject |
 | :--- | :--- | :--- | :--- |
-| `Unavailable locally` | `2026-12-08T16:43:30Z` | `N/A` | Local workspace snapshot has no `.git` directory; GitHub Actions automatically populates the latest commits on push to `main`. |
+| `a7ce674` | `2026-12-08T22:22:31+05:30` | `Anbuselvan sundar` | feat: implement secure authentication and password reset |
+| `7115cc7` | `2026-12-08T16:24:27Z` | `github-actions[bot]` | chore(docs): update PROJECT_STATUS.md [skip ci] |
+| `87b1928` | `2026-12-08T21:49:37+05:30` | `Anbuselvan sundar` | chore: implement automated project status reporting |
+| `1876f41` | `2026-12-08T20:56:27+05:30` | `Anbuselvan sundar` | feat(verification): handle server-side errors |
+| `956e7ea` | `2026-12-08T19:23:22+05:30` | `Anbuselvan sundar` | feat: implement property verification infrastructure |
+| `10e3b4a` | `2026-12-08T02:07:35+05:30` | `Anbuselvan sundar` | Add Phase 2 test execution report (runtime blocked) |
+| `0e374dd` | `2026-12-08T01:36:08+05:30` | `Anbuselvan sundar` | feat(admin): implement secure in-memory auth lifecycle |
+| `2e916ce` | `2026-12-07T01:41:20+05:30` | `Anbuselvan sundar` | feat: add backend sync and expand role system |
+| `0e8fd02` | `2026-12-04T05:00:05+05:30` | `Anbuselvan sundar` | refactor: enforce strict admin moderation isolation |
+| `720908c` | `2026-12-03T10:39:13+05:30` | `Anbuselvan sundar` | refactor: restrict admin login to web dashboard |
 <!-- AUTO-STATUS:RECENT_COMMITS:END -->
 
 ---
