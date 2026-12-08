@@ -5,13 +5,13 @@
 <!-- AUTO-STATUS:META:START -->
 | Metadata Field | Value |
 | :--- | :--- |
-| **Report Last Updated (UTC)** | `2026-12-08T16:55:30Z` |
+| **Report Last Updated (UTC)** | `2026-12-08T18:37:34Z` |
 | **Git Branch** | `main` |
-| **Inspected Git Commit Hash** | `a7ce674a7d5c38a9dca3f5267feff640d4f4741b` |
-| **Inspected Commit Date (UTC)** | `2026-12-08T22:22:31+05:30` |
+| **Inspected Git Commit Hash** | `e081a376061d10cb49a6b33232c409a407ad860d` |
+| **Inspected Commit Date (UTC)** | `2026-12-09T00:05:49+05:30` |
 | **Inspected Commit Author** | `Anbuselvan sundar` |
 | **Last Recorded Upstream Baseline Commit** | `0e374dde5b8ae7c152538434f113fb18983347cd` (`2026-12-07`, from `OUTBROKER_PHASE2_TEST_REPORT.md`) |
-| **Update Source** | [GitHub Actions Run #48111351539](https://github.com/anbuselvangit/outbrokerdraft/actions/runs/48111351539) |
+| **Update Source** | [GitHub Actions Run #48132102337](https://github.com/anbuselvangit/outbrokerdraft/actions/runs/48132102337) |
 
 ### Component Versions (Parsed From Repository Manifests)
 
@@ -179,12 +179,12 @@ Every capability in this report is classified using five distinct, non-overlappi
 ## Testing and Build Status
 
 <!-- AUTO-STATUS:CI_EVIDENCE:START -->
-### Latest Verified Execution Summary (`2026-12-08T16:55:30Z` — Automated CI Verification)
+### Latest Verified Execution Summary (`2026-12-08T18:37:34Z` — Automated CI Verification)
 
 | Suite / Check | Verification Tier | Status | Exact Executed Evidence / Constraint |
 | :--- | :--- | :--- | :--- |
 | **Android Kotlin Compile (`./gradlew :app:compileDebugKotlin`)** | Unit Tested (Build) | **PASS** | ./gradlew :app:compileDebugKotlin succeeded |
-| **Android JVM & Robolectric Tests (`./gradlew :app:testDebugUnitTest`)** | Unit Tested | **PASS** | ./gradlew :app:testDebugUnitTest passed (JVM + Robolectric) |
+| **Android JVM & Robolectric Tests (`./gradlew :app:testDebugUnitTest`)** | Unit Tested | **FAIL** | ./gradlew :app:testDebugUnitTest failed |
 | **Admin Web Vitest Suite (`npm test -- --run`)** | Unit Tested (mocked `fetch`) | **PASS** | Vitest suite passed (mocked fetch layer) |
 | **Admin Web Production Build (`tsc -b && vite build`)** | Unit Tested (Build) | **PASS** | tsc -b && vite build succeeded |
 | **Backend Maven Compile (`mvn -B test-compile`)** | Unit Tested (Build) | **FAIL** | mvn -B test-compile failed (check workflow logs) |
@@ -225,6 +225,7 @@ Every capability in this report is classified using five distinct, non-overlappi
 <!-- AUTO-STATUS:AUDIT_HISTORY:START -->
 | Date (UTC) | Commit SHA | Versions (Backend / Web / Android) | Backend CI | Admin Web CI | Android CI | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `2026-12-08T18:37:34Z` | `e081a37` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `FAIL` (compile: FAIL, unit: BLOCKED) | `PASS` (test: PASS, build: PASS) | `FAIL` (compile: PASS, unit: FAIL) | Automated CI run #48132102337 (Integration: BLOCKED). |
 | `2026-12-08T16:55:30Z` | `a7ce674` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `FAIL` (compile: FAIL, unit: BLOCKED) | `PASS` (test: PASS, build: PASS) | `PASS` (compile: PASS, unit: PASS) | Automated CI run #48111351539 (Integration: BLOCKED). |
 | `2026-12-08T16:43:30Z` | `local-snapshot` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `BLOCKED` (no `mvn`/`docker`) | `PASS` (`19/19` mocked + build, unchanged) | `PASS` (`45/45` unit + compile) | Implemented V7 migration, forgot/reset password, SMTP email OTP + verified-email gate, honest phone OTP, IP+account customer auth rate limiting, lat/lng bounds validation, `GET /properties/{id}`, Android Tink AEAD token encryption, removed demo accounts/quick-login, and added OTP & Forgot/Reset screens. |
 | `2026-12-08T16:04:11Z` | `local-snapshot` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `BLOCKED` (no `mvn`/`docker`) | `PASS` (`19/19` mocked + build) | `PASS` (`38/38` unit + compile) | Initial comprehensive repository audit; logged `BUG-01`–`BUG-08` and enabled GitHub Actions automation. |
@@ -264,6 +265,8 @@ Every capability in this report is classified using five distinct, non-overlappi
 
 | Commit SHA | Date (UTC) | Author | Subject |
 | :--- | :--- | :--- | :--- |
+| `e081a37` | `2026-12-09T00:05:49+05:30` | `Anbuselvan sundar` | fix(auth): standardize DTO field names and enhance security filters |
+| `28df3f0` | `2026-12-08T16:55:31Z` | `github-actions[bot]` | chore(docs): update PROJECT_STATUS.md [skip ci] |
 | `a7ce674` | `2026-12-08T22:22:31+05:30` | `Anbuselvan sundar` | feat: implement secure authentication and password reset |
 | `7115cc7` | `2026-12-08T16:24:27Z` | `github-actions[bot]` | chore(docs): update PROJECT_STATUS.md [skip ci] |
 | `87b1928` | `2026-12-08T21:49:37+05:30` | `Anbuselvan sundar` | chore: implement automated project status reporting |
@@ -272,8 +275,6 @@ Every capability in this report is classified using five distinct, non-overlappi
 | `10e3b4a` | `2026-12-08T02:07:35+05:30` | `Anbuselvan sundar` | Add Phase 2 test execution report (runtime blocked) |
 | `0e374dd` | `2026-12-08T01:36:08+05:30` | `Anbuselvan sundar` | feat(admin): implement secure in-memory auth lifecycle |
 | `2e916ce` | `2026-12-07T01:41:20+05:30` | `Anbuselvan sundar` | feat: add backend sync and expand role system |
-| `0e8fd02` | `2026-12-04T05:00:05+05:30` | `Anbuselvan sundar` | refactor: enforce strict admin moderation isolation |
-| `720908c` | `2026-12-03T10:39:13+05:30` | `Anbuselvan sundar` | refactor: restrict admin login to web dashboard |
 <!-- AUTO-STATUS:RECENT_COMMITS:END -->
 
 ---
