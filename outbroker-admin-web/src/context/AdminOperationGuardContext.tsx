@@ -64,16 +64,18 @@ export function useAdminOperationGuard(): AdminOperationGuardContextValue {
 export function useActiveOperationGuard(isActive: boolean, label: string): void {
   const id = useId();
   const ctx = useContext(AdminOperationGuardContext);
+  const registerOperation = ctx?.registerOperation;
+  const unregisterOperation = ctx?.unregisterOperation;
 
   useEffect(() => {
-    if (!ctx) return;
+    if (!registerOperation || !unregisterOperation) return;
     if (isActive) {
-      ctx.registerOperation(id, label);
+      registerOperation(id, label);
     } else {
-      ctx.unregisterOperation(id);
+      unregisterOperation(id);
     }
     return () => {
-      ctx.unregisterOperation(id);
+      unregisterOperation(id);
     };
-  }, [ctx, id, isActive, label]);
+  }, [registerOperation, unregisterOperation, id, isActive, label]);
 }

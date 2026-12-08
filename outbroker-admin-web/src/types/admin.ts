@@ -62,6 +62,7 @@ export type AdminSectionId =
   | 'users'
   | 'properties'
   | 'approval_verification'
+  | 'live_verifications'
   | 'pending_properties'
   | 'approved_properties'
   | 'rejected_properties'
@@ -348,4 +349,52 @@ export interface SystemSettingItem {
   description: string;
   valueType: 'INTEGER' | 'BOOLEAN' | 'TEXT' | string;
   updatedAt: string;
+}
+
+export type VerificationStatusFilter =
+  | 'ALL'
+  | 'PENDING_ADMIN_REVIEW'
+  | 'APPROVED'
+  | 'REJECTED';
+
+export interface VerificationAuditEntry {
+  id: number;
+  submissionId?: number | null;
+  propertyId: number;
+  actorUserId?: number | null;
+  actorRole: string;
+  action: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface AdminVerificationSubmission {
+  id: number;
+  propertyId: number;
+  propertyTitle: string;
+  propertyAddress: string;
+  city: string;
+  locality: string;
+  registeredLat: number;
+  registeredLng: number;
+  geofenceRadiusMeters: number;
+  maxAccuracyMeters: number;
+  userId: number;
+  submitterName: string;
+  submitterEmail: string;
+  capturedLat: number;
+  capturedLng: number;
+  accuracyMeters: number;
+  distanceMeters: number;
+  sha256: string;
+  nonce: string;
+  capturedAt: string;
+  receivedAt: string;
+  status: 'PENDING_ADMIN_REVIEW' | 'APPROVED' | 'REJECTED' | string;
+  reviewedBy?: number | null;
+  reviewedByEmail?: string | null;
+  reviewedAt?: string | null;
+  rejectionReason?: string | null;
+  photoStreamPath: string;
+  auditHistory: VerificationAuditEntry[];
 }

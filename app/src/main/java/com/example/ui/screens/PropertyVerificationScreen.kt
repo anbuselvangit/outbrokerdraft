@@ -1,19 +1,17 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,26 +23,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GpsFixed
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +46,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,22 +54,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.model.DocumentType
-import com.example.data.model.DocumentVerificationStatus
 import com.example.data.model.GpsVerificationLogEntity
-import com.example.data.model.GpsVerificationResult
-import com.example.data.model.PhotoVerificationStatus
-import com.example.data.model.PropertyDocumentEntity
 import com.example.data.model.PropertyFull
 import com.example.data.repository.DeviceGpsReading
-import com.example.data.repository.GeofenceEvaluation
 import com.example.data.repository.GpsLocationService
-import com.example.ui.components.PropertyMediaImage
+import com.example.ui.components.InAppCameraXCaptureView
 import com.example.ui.components.PropertyStatusBadge
 import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.BorderHairline
@@ -84,7 +72,6 @@ import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.OutbrokerRed
 import com.example.ui.theme.OutbrokerRedContainer
-import com.example.ui.theme.OutbrokerRedDark
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.StatusApprovedBg
 import com.example.ui.theme.StatusApprovedText
@@ -92,121 +79,124 @@ import com.example.ui.theme.StatusPendingBg
 import com.example.ui.theme.StatusPendingText
 import com.example.ui.theme.StatusRejectedBg
 import com.example.ui.theme.StatusRejectedText
-import com.example.ui.theme.SurfaceMuted
+import com.example.ui.viewmodel.VerificationFlowStage
+import com.example.ui.viewmodel.VerificationFlowUiState
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Live Property Verification Screen.
+ *
+ * Security invariants:
+ *  - Uses ONLY in-app CameraX capture (InAppCameraXCaptureView).
+ *  - Zero gallery pickers, zero ACTION_PICK, zero GetContent, zero system camera intents.
+ *  - Requires BOTH CAMERA and ACCESS_FINE_LOCATION permissions with rationale + Settings shortcut when denied.
+ *  - Acquires fresh high-accuracy GPS (getCurrentLocation only, fix timestamp) and uploads multipart JPEG to backend.
+ *  - Displays explicit states: permissions, capturing, uploading, pending review, approved, rejected with reason.
+ */
 @Composable
 fun PropertyVerificationScreen(
     propertyFull: PropertyFull,
     gpsLogs: List<GpsVerificationLogEntity>,
-    documents: List<PropertyDocumentEntity>,
-    lastEvaluation: GeofenceEvaluation?,
-    maxAccuracyThresholdMeters: Float,
+    uiState: VerificationFlowUiState,
     onBack: () -> Unit,
-    onVerifyGpsOnly: (propertyId: Long, permissionGranted: Boolean, reading: DeviceGpsReading?) -> Unit,
-    onVerifyAndUploadLivePhoto: (propertyId: Long, imageRef: String, captureNonce: String, permissionGranted: Boolean, reading: DeviceGpsReading?) -> Unit,
-    onUploadDocument: (propertyId: Long, docType: DocumentType, fileName: String, mimeType: String, fileSizeBytes: Long, uri: String) -> Unit
+    onRefreshStatus: (Long) -> Unit,
+    onStartCapture: (Long) -> Unit,
+    onCancelCapture: () -> Unit,
+    onSubmitCapturedPhoto: (Long, File, DeviceGpsReading?) -> Unit
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler {
+        if (uiState.stage == VerificationFlowStage.CAPTURING) {
+            onCancelCapture()
+        } else {
+            onBack()
+        }
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prop = propertyFull.property
 
-    var isFetchingGps by remember { mutableStateOf(false) }
-    var lastLiveReading by remember { mutableStateOf<DeviceGpsReading?>(null) }
-    var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
-    var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingActionAfterPermission by remember { mutableStateOf<String?>(null) }
-    var selectedDocType by remember { mutableStateOf(DocumentType.OWNERSHIP_DEED) }
+    var hasCameraPerm by remember { mutableStateOf(GpsLocationService.hasCameraPermission(context)) }
+    var hasFineLocationPerm by remember { mutableStateOf(GpsLocationService.hasFineLocationPermission(context)) }
+    var permissionDeniedExplicitly by remember { mutableStateOf(false) }
+    var isAcquiringGps by remember { mutableStateOf(false) }
+    var localCaptureError by remember { mutableStateOf<String?>(null) }
 
-    // Real in-app camera capture using FileProvider (anti-gallery spoofing)
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val capturedFile = pendingCaptureFile
-        val capturedUri = pendingCaptureUri
-        if (success && capturedFile != null && capturedUri != null) {
-            isFetchingGps = true
-            scope.launch {
-                val permGranted = GpsLocationService.hasForegroundLocationPermission(context)
-                val reading = if (permGranted) GpsLocationService.fetchLiveDeviceLocation(context) else null
-                lastLiveReading = reading
-                val nonceHash = GpsLocationService.computeFileSha256(capturedFile)
-                isFetchingGps = false
-                onVerifyAndUploadLivePhoto(
-                    prop.id,
-                    capturedUri.toString(),
-                    nonceHash,
-                    permGranted,
-                    reading
-                )
-            }
-        }
+    LaunchedEffect(prop.id) {
+        onRefreshStatus(prop.id)
     }
 
-    fun launchCameraVerification() {
-        val (file, uri) = GpsLocationService.createFreshCameraCaptureUri(context, prop.id)
-        pendingCaptureFile = file
-        pendingCaptureUri = uri
-        cameraLauncher.launch(uri)
-    }
-
-    fun runLiveGpsCheck() {
-        isFetchingGps = true
-        scope.launch {
-            val permGranted = GpsLocationService.hasForegroundLocationPermission(context)
-            val reading = if (permGranted) GpsLocationService.fetchLiveDeviceLocation(context) else null
-            lastLiveReading = reading
-            isFetchingGps = false
-            onVerifyGpsOnly(prop.id, permGranted, reading)
-        }
-    }
-
-    // Foreground location + camera runtime permission request (Play Policy compliant)
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        val locOk = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
-            GpsLocationService.hasForegroundLocationPermission(context)
-        val camOk = grants[Manifest.permission.CAMERA] == true ||
-            GpsLocationService.hasCameraPermission(context)
-
-        when (pendingActionAfterPermission) {
-            "GPS_ONLY" -> {
-                if (locOk) runLiveGpsCheck()
-                else onVerifyGpsOnly(prop.id, false, null)
-            }
-            "CAMERA" -> {
-                if (locOk && camOk) launchCameraVerification()
-                else onVerifyGpsOnly(prop.id, false, null)
-            }
+        val camOk = grants[Manifest.permission.CAMERA] == true || GpsLocationService.hasCameraPermission(context)
+        val fineLocOk = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true || GpsLocationService.hasFineLocationPermission(context)
+        hasCameraPerm = camOk
+        hasFineLocationPerm = fineLocOk
+        if (camOk && fineLocOk) {
+            permissionDeniedExplicitly = false
+            localCaptureError = null
+            onStartCapture(prop.id)
+        } else {
+            permissionDeniedExplicitly = true
         }
-        pendingActionAfterPermission = null
     }
 
-    // Zero-permission SAF document picker for private ownership & legal verification files
-    val docPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            val mime = context.contentResolver.getType(uri) ?: "application/pdf"
-            var displayName = "property_document"
-            var fileSize = 1024L
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (cursor.moveToFirst()) {
-                    if (nameIdx >= 0) displayName = cursor.getString(nameIdx) ?: displayName
-                    if (sizeIdx >= 0) fileSize = cursor.getLong(sizeIdx)
-                }
-            }
-            onUploadDocument(prop.id, selectedDocType, displayName, mime, fileSize, uri.toString())
+    fun openAppSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun requestPermissionsOrStartCapture() {
+        hasCameraPerm = GpsLocationService.hasCameraPermission(context)
+        hasFineLocationPerm = GpsLocationService.hasFineLocationPermission(context)
+        if (hasCameraPerm && hasFineLocationPerm) {
+            permissionDeniedExplicitly = false
+            localCaptureError = null
+            onStartCapture(prop.id)
+        } else {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.CAMERA,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                )
+            )
+        }
+    }
+
+    // Full-screen in-app CameraX capture stage (zero external camera or gallery intents)
+    if (uiState.stage == VerificationFlowStage.CAPTURING && hasCameraPerm && hasFineLocationPerm) {
+        InAppCameraXCaptureView(
+            propertyId = prop.id,
+            propertyTitle = prop.title,
+            geofenceRadiusMeters = uiState.geofenceRadiusMeters,
+            maxAccuracyMeters = uiState.maxAccuracyMeters,
+            onCaptured = { capturedFile ->
+                isAcquiringGps = true
+                localCaptureError = null
+                scope.launch {
+                    val freshFix = GpsLocationService.fetchFreshHighAccuracyLocation(context)
+                    isAcquiringGps = false
+                    onSubmitCapturedPhoto(prop.id, capturedFile, freshFix)
+                }
+            },
+            onError = { err ->
+                localCaptureError = err
+                onCancelCapture()
+            },
+            onCancel = onCancelCapture
+        )
+        return
+    }
+
+    val effectiveStage = when {
+        prop.locationVerified && uiState.stage == VerificationFlowStage.READY -> VerificationFlowStage.APPROVED
+        else -> uiState.stage
     }
 
     Column(
@@ -215,308 +205,164 @@ fun PropertyVerificationScreen(
             .background(CanvasGrey)
     ) {
         // Header
-        Surface(color = PureWhite, shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+        Surface(color = PureWhite, shadowElevation = 1.dp) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("verify_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = InkPrimary)
-                    }
-                    Column {
-                        Text("GPS & Legal Verification", style = MaterialTheme.typography.titleMedium, color = OutbrokerRedDark)
-                        Text("#${prop.id} • ${prop.locality}", style = MaterialTheme.typography.labelSmall, color = InkMuted)
-                    }
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("verification_back_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to listings",
+                        tint = InkPrimary
+                    )
                 }
-                PropertyStatusBadge(status = prop.statusEnum)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Live Photo & GPS Verification",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = prop.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary,
+                        maxLines = 1
+                    )
+                }
+                IconButton(
+                    onClick = { onRefreshStatus(prop.id) },
+                    modifier = Modifier.testTag("verification_refresh_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Refresh verification status",
+                        tint = InkPrimary
+                    )
+                }
             }
         }
 
         LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxSize()
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Registered Geofence Card
+            // Property Summary & Honest GPS Disclaimer
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.dp, BorderHairline),
-                    modifier = Modifier.fillMaxWidth()
+                    border = BorderStroke(1.dp, BorderHairline)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("1. Live GPS Geofence Verification", style = MaterialTheme.typography.titleMedium, color = OutbrokerRedDark)
-                            if (prop.locationVerified) {
-                                Surface(color = StatusApprovedBg, shape = RoundedCornerShape(50)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Icon(Icons.Filled.Verified, contentDescription = null, tint = StatusApprovedText, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("GPS Verified", style = MaterialTheme.typography.labelSmall, color = StatusApprovedText, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
+                            Text(
+                                text = "Registered Property Pin",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = InkPrimary
+                            )
+                            PropertyStatusBadge(prop.statusEnum)
                         }
-
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Registered Property Coordinates: %.6f, %.6f\nPermitted Geofence Radius: %.0fm • Max GPS Accuracy Tolerance: ±%.0fm".format(
-                                Locale.US,
-                                prop.latitude,
-                                prop.longitude,
-                                prop.geofenceRadiusMeters,
-                                maxAccuracyThresholdMeters
-                            ),
+                            text = "${prop.address}, ${prop.locality}, ${prop.city}",
                             style = MaterialTheme.typography.bodySmall,
                             color = InkSecondary
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Note: Mobile GPS accuracy varies indoors/near tall buildings. Live hardware coordinates are checked against the geofence, accuracy threshold, mock-location flags, and capture uniqueness before accepting verified property photos.",
+                            text = String.format(
+                                Locale.US,
+                                "Registered: %.5f, %.5f • Verification radius: %.0fm • Max GPS error: ±%.0fm",
+                                prop.latitude,
+                                prop.longitude,
+                                uiState.geofenceRadiusMeters,
+                                uiState.maxAccuracyMeters
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = InkMuted
                         )
-
-                        if (lastLiveReading != null) {
-                            val r = lastLiveReading!!
-                            Surface(color = SurfaceMuted, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = "Last Device Fix: %.6f, %.6f (±%.1fm) • Mock Flag: %s".format(
-                                        Locale.US, r.latitude, r.longitude, r.accuracyMeters, if (r.isMock) "DETECTED" else "None"
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = InkPrimary,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                        }
-
-                        if (lastEvaluation != null) {
-                            val bg = if (lastEvaluation.passed) StatusApprovedBg else StatusRejectedBg
-                            val fg = if (lastEvaluation.passed) StatusApprovedText else StatusRejectedText
-                            Surface(color = bg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = if (lastEvaluation.passed) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = fg
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Column {
-                                        Text(lastEvaluation.result.label, style = MaterialTheme.typography.labelLarge, color = fg, fontWeight = FontWeight.Bold)
-                                        Text(lastEvaluation.message, style = MaterialTheme.typography.bodySmall, color = fg)
-                                    }
-                                }
-                            }
-                        }
-
-                        if (isFetchingGps) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                CircularProgressIndicator(color = OutbrokerRed, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                Text("Acquiring high-accuracy live GPS fix...", style = MaterialTheme.typography.bodySmall, color = InkSecondary)
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (GpsLocationService.hasForegroundLocationPermission(context)) {
-                                        runLiveGpsCheck()
-                                    } else {
-                                        pendingActionAfterPermission = "GPS_ONLY"
-                                        permissionLauncher.launch(
-                                            arrayOf(
-                                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                                Manifest.permission.ACCESS_COARSE_LOCATION
-                                            )
-                                        )
-                                    }
-                                },
-                                border = BorderStroke(1.dp, OutbrokerRed),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("check_live_gps_button")
-                            ) {
-                                Icon(Icons.Filled.GpsFixed, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Check GPS")
-                            }
-                            Button(
-                                onClick = {
-                                    if (GpsLocationService.hasForegroundLocationPermission(context) &&
-                                        GpsLocationService.hasCameraPermission(context)
-                                    ) {
-                                        launchCameraVerification()
-                                    } else {
-                                        pendingActionAfterPermission = "CAMERA"
-                                        permissionLauncher.launch(
-                                            arrayOf(
-                                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                                Manifest.permission.ACCESS_COARSE_LOCATION,
-                                                Manifest.permission.CAMERA
-                                            )
-                                        )
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
-                                modifier = Modifier.weight(1.3f).height(48.dp).testTag("capture_verified_photo_button")
-                            ) {
-                                Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Live Camera Photo")
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. Uploaded Photos & Verification Status
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.dp, BorderHairline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            "2. Property Photos (${propertyFull.verifiedPhotoCount}/${propertyFull.images.size} GPS Verified)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = OutbrokerRedDark
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            propertyFull.images.forEach { img ->
-                                val isVerified = img.verificationEnum == PhotoVerificationStatus.VERIFIED
-                                Column(modifier = Modifier.width(148.dp)) {
-                                    Box(modifier = Modifier.fillMaxWidth().height(98.dp)) {
-                                        PropertyMediaImage(
-                                            imageRef = img.imageRef,
-                                            contentDescription = "Property photo",
-                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
-                                        )
-                                        Surface(
-                                            color = if (isVerified) StatusApprovedBg else StatusPendingBg,
-                                            shape = RoundedCornerShape(6.dp),
-                                            modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                                        ) {
-                                            Text(
-                                                text = if (isVerified) "GPS Verified" else "Unverified",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isVerified) StatusApprovedText else StatusPendingText,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = if (isVerified && img.distanceMeters != null && img.gpsAccuracyMeters != null) {
-                                            "Dist: %.1fm • ±%.1fm".format(Locale.US, img.distanceMeters, img.gpsAccuracyMeters)
-                                        } else {
-                                            "No live GPS proof"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = InkMuted
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Private Legal & Ownership Documents
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.dp, BorderHairline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Lock, contentDescription = null, tint = OutbrokerRed, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("3. Private Ownership & Legal Documents", style = MaterialTheme.typography.titleMedium, color = OutbrokerRedDark)
-                        }
-                        Text(
-                            "Access restricted strictly to you and Administrators (hidden from Tenants & Buyers). Supported: PDF, JPG, PNG (max 5 MB).",
+                            text = "Note: Smartphone GPS readings are approximate and vary near tall buildings. Photos must be captured live in-app (no gallery uploads) and reviewed by the Administrator.",
                             style = MaterialTheme.typography.bodySmall,
                             color = InkSecondary
                         )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            DocumentType.entries.forEach { dt ->
-                                FilterChip(
-                                    selected = selectedDocType == dt,
-                                    onClick = { selectedDocType = dt },
-                                    label = { Text(dt.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = OutbrokerRedContainer,
-                                        selectedLabelColor = OutbrokerRed
-                                    )
+                    }
+                }
+            }
+
+            // Runtime Permissions Gate & Settings Shortcut
+            if (!hasCameraPerm || !hasFineLocationPerm || permissionDeniedExplicitly) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = StatusRejectedBg),
+                        border = BorderStroke(1.dp, StatusRejectedText.copy(alpha = 0.25f)),
+                        modifier = Modifier.testTag("verification_permission_card")
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = StatusRejectedText
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Camera & Precise Location Required",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = StatusRejectedText
                                 )
                             }
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                docPickerLauncher.launch(arrayOf("application/pdf", "image/jpeg", "image/png", "image/webp"))
-                            },
-                            border = BorderStroke(1.dp, OutbrokerRed),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("upload_document_button")
-                        ) {
-                            Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Upload ${selectedDocType.label} (PDF / Image)")
-                        }
-
-                        if (documents.isNotEmpty()) {
-                            HorizontalDivider(color = BorderHairline)
-                            documents.forEach { doc ->
-                                val (bg, fg) = when (doc.statusEnum) {
-                                    DocumentVerificationStatus.APPROVED -> StatusApprovedBg to StatusApprovedText
-                                    DocumentVerificationStatus.REJECTED -> StatusRejectedBg to StatusRejectedText
-                                    DocumentVerificationStatus.PENDING -> StatusPendingBg to StatusPendingText
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "OUTBROKER requires live Camera access and Precise (Fine) Location to verify that a fresh photo was taken near the property. Capture is blocked until both permissions are granted.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkPrimary
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = { requestPermissionsOrStartCapture() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("grant_permissions_btn")
+                                ) {
+                                    Text("Grant Permissions", color = PureWhite, fontWeight = FontWeight.Bold)
                                 }
-                                Surface(color = SurfaceMuted, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                                Icon(Icons.Filled.Description, contentDescription = null, tint = OutbrokerRed, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(doc.fileName, style = MaterialTheme.typography.labelLarge, color = InkPrimary)
-                                            }
-                                            Surface(color = bg, shape = RoundedCornerShape(50)) {
-                                                Text(
-                                                    doc.statusEnum.label,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = fg,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                        Text("${doc.typeEnum.label} • ${doc.fileSizeBytes / 1024} KB • ${formatTimestamp(doc.createdAt)}", style = MaterialTheme.typography.labelSmall, color = InkMuted)
-                                        if (!doc.reviewNote.isNullOrBlank()) {
-                                            Text("Admin Note: ${doc.reviewNote}", style = MaterialTheme.typography.bodySmall, color = fg)
-                                        }
-                                    }
+                                OutlinedButton(
+                                    onClick = { openAppSettings() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("open_settings_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = "Open App Settings",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("App Settings")
                                 }
                             }
                         }
@@ -524,15 +370,240 @@ fun PropertyVerificationScreen(
                 }
             }
 
-            // 4. Immutable GPS Verification Logs
+            // Active State Card (Uploading / Pending Review / Approved / Rejected / Ready)
             item {
-                Text("4. Immutable GPS Verification Audit Log (${gpsLogs.size})", style = MaterialTheme.typography.titleMedium, color = OutbrokerRedDark)
+                when {
+                    isAcquiringGps || effectiveStage == VerificationFlowStage.UPLOADING -> {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = PureWhite),
+                            border = BorderStroke(1.dp, BorderHairline),
+                            modifier = Modifier.testTag("verification_uploading_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    color = OutbrokerRed,
+                                    strokeWidth = 3.dp
+                                )
+                                Column {
+                                    Text(
+                                        text = if (isAcquiringGps) "Acquiring Fresh High-Accuracy GPS Fix..." else "Submitting Verification...",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = InkPrimary
+                                    )
+                                    Text(
+                                        text = uiState.statusMessage ?: "Verifying nonce, fresh GPS fix, and JPEG integrity on server.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    effectiveStage == VerificationFlowStage.APPROVED -> {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = StatusApprovedBg),
+                            border = BorderStroke(1.dp, StatusApprovedText.copy(alpha = 0.25f)),
+                            modifier = Modifier.testTag("verification_approved_card")
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Verified, contentDescription = null, tint = StatusApprovedText)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Location & Live Photo Approved",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StatusApprovedText
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                MetricsRow(uiState.distanceMeters, uiState.accuracyMeters)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "The Administrator approved your live verification capture. You may proceed with listing publication.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkPrimary
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Button(
+                                    onClick = onBack,
+                                    colors = ButtonDefaults.buttonColors(containerColor = StatusApprovedText),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("verification_proceed_btn")
+                                ) {
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = PureWhite)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Proceed to My Listings", color = PureWhite, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    effectiveStage == VerificationFlowStage.PENDING_ADMIN_REVIEW -> {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = StatusPendingBg),
+                            border = BorderStroke(1.dp, StatusPendingText.copy(alpha = 0.25f)),
+                            modifier = Modifier.testTag("verification_pending_card")
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.HourglassTop, contentDescription = null, tint = StatusPendingText)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Pending Administrator Review",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StatusPendingText
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                MetricsRow(uiState.distanceMeters, uiState.accuracyMeters)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = uiState.statusMessage
+                                        ?: "Your live photo passed server GPS checks and is queued for Administrator review. You will be notified once approved or if a recapture is needed.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    effectiveStage == VerificationFlowStage.REJECTED -> {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = StatusRejectedBg),
+                            border = BorderStroke(1.dp, StatusRejectedText.copy(alpha = 0.3f)),
+                            modifier = Modifier.testTag("verification_rejected_card")
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = StatusRejectedText)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Verification Rejected — Recapture Needed",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StatusRejectedText
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                MetricsRow(uiState.distanceMeters, uiState.accuracyMeters)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Reason: ${uiState.rejectionReason ?: uiState.errorMessage ?: "Please capture a clearer live photo near the property."}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = InkPrimary
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Button(
+                                    onClick = { requestPermissionsOrStartCapture() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("verification_recapture_btn")
+                                ) {
+                                    Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = PureWhite)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Recapture Live Photo", color = PureWhite, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = PureWhite),
+                            border = BorderStroke(1.dp, BorderHairline),
+                            modifier = Modifier.testTag("verification_ready_card")
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.GpsFixed, contentDescription = null, tint = OutbrokerRed)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Capture On-Site Verification Photo",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = InkPrimary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Step 1: Request a 10-minute server challenge.\nStep 2: Capture a live in-app photo using CameraX.\nStep 3: Fresh high-accuracy GPS is validated on the server and sent to the Administrator.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkSecondary
+                                )
+                                val err = localCaptureError ?: uiState.errorMessage
+                                if (!err.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = OutbrokerRedContainer
+                                    ) {
+                                        Text(
+                                            text = err,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = OutbrokerRed,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Button(
+                                    onClick = { requestPermissionsOrStartCapture() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("capture_live_photo_btn")
+                                ) {
+                                    Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = PureWhite)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Open In-App Camera", color = PureWhite, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
             }
+
+            // Recent Server-Cached Verification Attempts
+            item {
+                Text(
+                    text = "Recent Verification Attempts (${gpsLogs.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = InkPrimary
+                )
+            }
+
             if (gpsLogs.isEmpty()) {
                 item {
-                    Surface(color = PureWhite, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, BorderHairline), modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = PureWhite),
+                        border = BorderStroke(1.dp, BorderHairline)
+                    ) {
                         Text(
-                            "No GPS verification attempts recorded for this property yet.",
+                            text = "No verification uploads submitted yet for this property.",
                             style = MaterialTheme.typography.bodySmall,
                             color = InkMuted,
                             modifier = Modifier.padding(16.dp)
@@ -541,46 +612,75 @@ fun PropertyVerificationScreen(
                 }
             } else {
                 items(gpsLogs, key = { it.id }) { log ->
-                    val ok = log.resultEnum == GpsVerificationResult.VERIFIED
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(containerColor = PureWhite),
-                        border = BorderStroke(1.dp, BorderHairline),
-                        modifier = Modifier.fillMaxWidth()
+                        border = BorderStroke(1.dp, BorderHairline)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Surface(
-                                    color = if (ok) StatusApprovedBg else StatusRejectedBg,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        log.resultEnum.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (ok) StatusApprovedText else StatusRejectedText,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Text(formatTimestamp(log.createdAt), style = MaterialTheme.typography.labelSmall, color = InkMuted)
-                            }
-                            Text(log.reason, style = MaterialTheme.typography.bodySmall, color = InkPrimary)
-                            val coordsText = if (log.capturedLat != null && log.capturedLng != null) {
-                                "Captured: %.5f, %.5f • Dist: %.1fm / %.0fm • Acc: ±%.1fm".format(
-                                    Locale.US,
-                                    log.capturedLat,
-                                    log.capturedLng,
-                                    log.distanceMeters ?: 0.0,
-                                    log.geofenceRadiusMeters,
-                                    log.accuracyMeters ?: 0f
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = log.result,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = InkPrimary
                                 )
-                            } else {
-                                "No GPS fix captured"
+                                Text(
+                                    text = formatTimestamp(log.createdAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkMuted
+                                )
                             }
-                            Text(coordsText, style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = log.reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary
+                            )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricsRow(distanceMeters: Double?, accuracyMeters: Float?) {
+    if (distanceMeters == null && accuracyMeters == null) return
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (distanceMeters != null) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = PureWhite
+            ) {
+                Text(
+                    text = String.format(Locale.US, "Distance: %.1fm", distanceMeters),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = InkPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+        if (accuracyMeters != null) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = PureWhite
+            ) {
+                Text(
+                    text = String.format(Locale.US, "GPS Accuracy: ±%.1fm", accuracyMeters),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = InkPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
             }
         }
     }

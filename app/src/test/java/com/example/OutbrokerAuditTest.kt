@@ -77,7 +77,7 @@ class OutbrokerAuditTest {
     )
 
     @Test
-    fun test01_gpsPhotoInsideGeofencePassesAndMarksPropertyLocationVerified() = runBlocking {
+    fun test01_gpsPhotoInsideGeofenceEvaluatesPassInParityEngineWithoutLocalDbMutation() = runBlocking {
         val owner = ownerUser()
         val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), listOf("drawable:apartment"), listOf("Lift")).getOrThrow()
 
@@ -88,13 +88,13 @@ class OutbrokerAuditTest {
             accuracyMeters = 8.0f,
             isMock = false
         )
-        val eval = repo.verifyAndSaveLivePropertyPhoto(
-            actor = owner,
-            propertyId = propId,
-            imageRef = "content://com.aistudio.outbroker.rqvknm.fileprovider/verified_photos/live_1.jpg",
-            captureNonce = "sha256_unique_capture_001",
+        val eval = com.example.data.repository.GeofenceEngine.evaluateLocation(
+            registeredLat = 12.971600,
+            registeredLng = 77.594600,
+            geofenceRadiusMeters = 50.0,
+            maxAccuracyMeters = 20.0f,
             permissionGranted = true,
-            gpsReading = reading
+            reading = reading
         )
 
         assertTrue("Expected GPS inside 50m geofence to pass", eval.passed)
@@ -102,22 +102,13 @@ class OutbrokerAuditTest {
         assertNotNull(eval.distanceMeters)
         assertTrue(eval.distanceMeters!! < 50.0)
 
-        val updatedProp = db.propertyDao().getPropertyById(propId)!!
-        assertTrue(updatedProp.locationVerified)
-
-        val images = db.propertyDao().getImagesForProperty(propId)
-        assertTrue(images.any { it.captureNonce == "sha256_unique_capture_001" && it.verificationEnum == PhotoVerificationStatus.VERIFIED })
-
-        val logs = db.verificationDao().observeAllGpsLogs().first().filter { it.propertyId == propId }
-        assertEquals(1, logs.size)
-        assertEquals(GpsVerificationResult.VERIFIED, logs.first().resultEnum)
+        // Local Room DB must NOT be marked verified without an authoritative Spring Boot server response
+        val prop = db.propertyDao().getPropertyById(propId)!!
+        assertFalse(prop.locationVerified)
     }
 
     @Test
-    fun test02_gpsPhotoOutsideGeofenceIsRejectedAndNotSavedAsVerifiedPhoto() = runBlocking {
-        val owner = ownerUser()
-        val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), listOf("drawable:apartment"), listOf("Lift")).getOrThrow()
-
+    fun test02_gpsPhotoOutsideGeofenceIsRejectedByParityEngine() = runBlocking {
         // ~155 meters away from registered coordinate
         val farReading = DeviceGpsReading(
             latitude = 12.973000,
@@ -125,43 +116,34 @@ class OutbrokerAuditTest {
             accuracyMeters = 7.0f,
             isMock = false
         )
-        val eval = repo.verifyAndSaveLivePropertyPhoto(
-            actor = owner,
-            propertyId = propId,
-            imageRef = "content://camera/rejected_far.jpg",
-            captureNonce = "sha256_far_002",
+        val eval = com.example.data.repository.GeofenceEngine.evaluateLocation(
+            registeredLat = 12.971600,
+            registeredLng = 77.594600,
+            geofenceRadiusMeters = 50.0,
+            maxAccuracyMeters = 20.0f,
             permissionGranted = true,
-            gpsReading = farReading
+            reading = farReading
         )
 
         assertFalse(eval.passed)
         assertEquals(GpsVerificationResult.REJECTED_OUTSIDE_GEOFENCE, eval.result)
-        assertFalse(db.propertyDao().getPropertyById(propId)!!.locationVerified)
-        assertFalse(db.propertyDao().getImagesForProperty(propId).any { it.captureNonce == "sha256_far_002" })
-
-        val logs = db.verificationDao().observeAllGpsLogs().first().filter { it.propertyId == propId }
-        assertEquals(1, logs.size)
-        assertEquals(GpsVerificationResult.REJECTED_OUTSIDE_GEOFENCE, logs.first().resultEnum)
     }
 
     @Test
     fun test03_inaccurateGpsSignalIsRejected() = runBlocking {
-        val owner = ownerUser()
-        val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), emptyList(), emptyList()).getOrThrow()
-
         val poorAccReading = DeviceGpsReading(
             latitude = 12.971605,
             longitude = 77.594605,
             accuracyMeters = 38.0f, // > 20m configured threshold
             isMock = false
         )
-        val eval = repo.verifyAndSaveLivePropertyPhoto(
-            actor = owner,
-            propertyId = propId,
-            imageRef = "content://camera/poor_acc.jpg",
-            captureNonce = "sha256_poor_acc_003",
+        val eval = com.example.data.repository.GeofenceEngine.evaluateLocation(
+            registeredLat = 12.971600,
+            registeredLng = 77.594600,
+            geofenceRadiusMeters = 50.0,
+            maxAccuracyMeters = 20.0f,
             permissionGranted = true,
-            gpsReading = poorAccReading
+            reading = poorAccReading
         )
 
         assertFalse(eval.passed)
@@ -170,22 +152,19 @@ class OutbrokerAuditTest {
 
     @Test
     fun test04_mockGpsLocationIsRejected() = runBlocking {
-        val owner = ownerUser()
-        val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), emptyList(), emptyList()).getOrThrow()
-
         val mockReading = DeviceGpsReading(
             latitude = 12.971600,
             longitude = 77.594600,
             accuracyMeters = 5.0f,
             isMock = true
         )
-        val eval = repo.verifyAndSaveLivePropertyPhoto(
-            actor = owner,
-            propertyId = propId,
-            imageRef = "content://camera/mock.jpg",
-            captureNonce = "sha256_mock_004",
+        val eval = com.example.data.repository.GeofenceEngine.evaluateLocation(
+            registeredLat = 12.971600,
+            registeredLng = 77.594600,
+            geofenceRadiusMeters = 50.0,
+            maxAccuracyMeters = 20.0f,
             permissionGranted = true,
-            gpsReading = mockReading
+            reading = mockReading
         )
 
         assertFalse(eval.passed)
@@ -193,49 +172,50 @@ class OutbrokerAuditTest {
     }
 
     @Test
-    fun test05_deniedLocationPermissionIsRejectedAndLogged() = runBlocking {
-        val owner = ownerUser()
-        val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), emptyList(), emptyList()).getOrThrow()
-
-        val eval = repo.verifyAndSaveLivePropertyPhoto(
-            actor = owner,
-            propertyId = propId,
-            imageRef = "content://camera/no_perm.jpg",
-            captureNonce = "sha256_no_perm_005",
+    fun test05_deniedLocationPermissionIsRejected() = runBlocking {
+        val eval = com.example.data.repository.GeofenceEngine.evaluateLocation(
+            registeredLat = 12.971600,
+            registeredLng = 77.594600,
+            geofenceRadiusMeters = 50.0,
+            maxAccuracyMeters = 20.0f,
             permissionGranted = false,
-            gpsReading = null
+            reading = null
         )
 
         assertFalse(eval.passed)
         assertEquals(GpsVerificationResult.REJECTED_PERMISSION_DENIED, eval.result)
-        val logs = db.verificationDao().observeAllGpsLogs().first().filter { it.propertyId == propId }
-        assertEquals(GpsVerificationResult.REJECTED_PERMISSION_DENIED, logs.first().resultEnum)
     }
 
     @Test
     fun test06_suspiciousRapidLocationJumpIsBlocked() = runBlocking {
-        val owner = ownerUser()
-        val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), emptyList(), emptyList()).getOrThrow()
         val now = System.currentTimeMillis()
-
-        // First attempt 10 km away 10 seconds ago
-        repo.verifyAndSaveLivePropertyPhoto(
-            actor = owner,
-            propertyId = propId,
-            imageRef = null,
-            captureNonce = null,
-            permissionGranted = true,
-            gpsReading = DeviceGpsReading(12.880000, 77.594600, 8.0f, false, now - 10_000L)
+        val prevLog = com.example.data.model.GpsVerificationLogEntity(
+            propertyId = 1L,
+            userId = 1L,
+            userName = "Owner",
+            registeredLat = 12.971600,
+            registeredLng = 77.594600,
+            capturedLat = 12.880000,
+            capturedLng = 77.594600,
+            distanceMeters = 10000.0,
+            geofenceRadiusMeters = 50.0,
+            accuracyMeters = 8.0f,
+            accuracyThresholdMeters = 20.0f,
+            isMockDetected = false,
+            result = GpsVerificationResult.REJECTED_OUTSIDE_GEOFENCE.name,
+            reason = "Prior far attempt",
+            createdAt = now - 10_000L
         )
 
         // Second attempt immediately at the property (10 km jump in ~10s => ~1000 m/s >> 45 m/s)
-        val jumpEval = repo.verifyAndSaveLivePropertyPhoto(
-            actor = owner,
-            propertyId = propId,
-            imageRef = "content://camera/jump.jpg",
-            captureNonce = "sha256_jump_006",
+        val jumpEval = com.example.data.repository.GeofenceEngine.evaluateLocation(
+            registeredLat = 12.971600,
+            registeredLng = 77.594600,
+            geofenceRadiusMeters = 50.0,
+            maxAccuracyMeters = 20.0f,
             permissionGranted = true,
-            gpsReading = DeviceGpsReading(12.971600, 77.594600, 6.0f, false, now)
+            reading = DeviceGpsReading(12.971600, 77.594600, 6.0f, false, now),
+            previousLogs = listOf(prevLog)
         )
 
         assertFalse(jumpEval.passed)
@@ -244,14 +224,17 @@ class OutbrokerAuditTest {
 
     @Test
     fun test07_reusedPhotoHashIsRejected() = runBlocking {
-        val owner = ownerUser()
-        val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), emptyList(), emptyList()).getOrThrow()
         val reading = DeviceGpsReading(12.971610, 77.594600, 6.0f, false)
 
-        val first = repo.verifyAndSaveLivePropertyPhoto(owner, propId, "content://camera/p1.jpg", "sha256_dup_hash", true, reading)
-        assertTrue(first.passed)
-
-        val replay = repo.verifyAndSaveLivePropertyPhoto(owner, propId, "content://camera/p1_copy.jpg", "sha256_dup_hash", true, reading)
+        val replay = com.example.data.repository.GeofenceEngine.evaluateLocation(
+            registeredLat = 12.971600,
+            registeredLng = 77.594600,
+            geofenceRadiusMeters = 50.0,
+            maxAccuracyMeters = 20.0f,
+            permissionGranted = true,
+            reading = reading,
+            captureNonceAlreadyUsed = true
+        )
         assertFalse(replay.passed)
         assertEquals(GpsVerificationResult.REJECTED_REUSED_PHOTO, replay.result)
     }

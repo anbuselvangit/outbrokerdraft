@@ -32,8 +32,18 @@ import com.example.data.model.UserRole
 import com.example.data.model.UserStatus
 import com.example.data.model.VisitScheduleEntity
 import com.example.data.model.VisitStatus
+import com.example.data.remote.CustomerNotificationDto
+import com.example.data.remote.NetworkModule
+import com.example.data.remote.OwnerVerificationStatusDto
+import com.example.data.remote.VerificationChallengeDto
+import com.example.data.remote.VerificationUploadResponseDto
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlin.math.abs
@@ -521,41 +531,171 @@ class OutbrokerRepository(
         return Result.success(mustReapprove)
     }
 
-    // --- CRITICAL MODULE 4: GPS Geofencing & Live Photo Verification ---
-    suspend fun verifyAndSaveLivePropertyPhoto(
+    // --- CRITICAL MODULE 4: Server-Authoritative Live Photo & GPS Verification ---
+    // Local-only Room verification has been removed. Room acts strictly as a cache of server-returned state.
+
+    suspend fun requestVerificationChallenge(
         actor: UserEntity,
-        propertyId: Long,
-        imageRef: String?,
-        captureNonce: String?,
-        permissionGranted: Boolean,
-        gpsReading: DeviceGpsReading?
-    ): GeofenceEvaluation {
-        val property = propertyDao.getPropertyById(propertyId)
-            ?: return GeofenceEvaluation(false, GpsVerificationResult.REJECTED_OUTSIDE_GEOFENCE, null, "Property not found.")
-
-        if (actor.roleEnum != UserRole.ADMIN && property.ownerId != actor.id) {
-            return GeofenceEvaluation(false, GpsVerificationResult.REJECTED_PERMISSION_DENIED, null, "Access Denied: Only the authorized Owner can upload verification photos.")
+        localPropertyId: Long
+    ): Result<VerificationChallengeDto> {
+        val property = propertyDao.getPropertyById(localPropertyId)
+            ?: return Result.failure(IllegalArgumentException("Property not found."))
+        if (property.ownerId != actor.id) {
+            return Result.failure(SecurityException("Only the property owner can request a verification challenge."))
         }
+        val accessToken = sessionManager.getAccessToken()
+            ?: return Result.failure(IllegalStateException("Sign in to the OUTBROKER backend before capturing a verification photo."))
 
-        val maxAccuracy = adminDao.getSetting(DatabaseSeeder.KEY_GPS_ACCURACY_THRESHOLD_M)?.value?.toFloatOrNull()
-            ?: GeofenceEngine.DEFAULT_MAX_ACCURACY_METERS
-        val recentLogs = verificationDao.getRecentGpsLogsForUser(actor.id)
-        val nonceUsed = !captureNonce.isNullOrBlank() && propertyDao.isCaptureNonceUsed(captureNonce)
+        val remoteId = resolveOrSyncRemotePropertyId(property, accessToken)
+            ?: return Result.failure(IllegalStateException("Unable to sync property to the OUTBROKER backend. Check your connection and retry."))
 
-        val evaluation = GeofenceEngine.evaluateLocation(
-            registeredLat = property.latitude,
-            registeredLng = property.longitude,
-            geofenceRadiusMeters = property.geofenceRadiusMeters,
-            maxAccuracyMeters = maxAccuracy,
-            permissionGranted = permissionGranted,
-            reading = gpsReading,
-            previousLogs = recentLogs,
-            captureNonceAlreadyUsed = nonceUsed
-        )
+        return runCatching {
+            val api = NetworkModule.createApi(sessionManager.getBackendBaseUrl())
+            val resp = api.requestVerificationChallenge("Bearer $accessToken", remoteId)
+            val body = resp.body()
+            if (resp.code() == 429) {
+                val retryAfter = resp.headers()["Retry-After"]
+                throw IllegalStateException(
+                    "Too many verification challenge requests. Please wait ${retryAfter ?: "a few"} seconds before trying again."
+                )
+            }
+            if (!resp.isSuccessful || body == null || !body.success || body.data == null) {
+                throw IllegalStateException(body?.message ?: "Failed to obtain verification challenge (HTTP ${resp.code()}).")
+            }
+            body.data
+        }
+    }
 
+    suspend fun submitLivePhotoVerificationToServer(
+        actor: UserEntity,
+        localPropertyId: Long,
+        photoFile: File,
+        gpsReading: DeviceGpsReading,
+        nonce: String
+    ): Result<VerificationUploadResponseDto> {
+        val property = propertyDao.getPropertyById(localPropertyId)
+            ?: return Result.failure(IllegalArgumentException("Property not found."))
+        if (property.ownerId != actor.id) {
+            return Result.failure(SecurityException("Only the property owner can submit live photo verification."))
+        }
+        if (!photoFile.exists() || photoFile.length() <= 0L) {
+            return Result.failure(IllegalArgumentException("Captured photo file is missing or empty."))
+        }
+        val accessToken = sessionManager.getAccessToken()
+            ?: return Result.failure(IllegalStateException("Sign in to the OUTBROKER backend to upload verification photos."))
+        val remoteId = resolveOrSyncRemotePropertyId(property, accessToken)
+            ?: return Result.failure(IllegalStateException("Property must be synced to the server before verification."))
+
+        return runCatching {
+            val api = NetworkModule.createApi(sessionManager.getBackendBaseUrl())
+            val textPlain = "text/plain".toMediaType()
+            val jpegMediaType = "image/jpeg".toMediaType()
+
+            val photoPart = MultipartBody.Part.createFormData(
+                "photo",
+                photoFile.name,
+                photoFile.asRequestBody(jpegMediaType)
+            )
+
+            val resp = api.verifyPhotoGpsMultipart(
+                bearerToken = "Bearer $accessToken",
+                propertyId = remoteId,
+                photo = photoPart,
+                latitude = gpsReading.latitude.toString().toRequestBody(textPlain),
+                longitude = gpsReading.longitude.toString().toRequestBody(textPlain),
+                accuracy = gpsReading.accuracyMeters.toString().toRequestBody(textPlain),
+                capturedAt = gpsReading.capturedAtMillis.toString().toRequestBody(textPlain),
+                isMock = gpsReading.isMock.toString().toRequestBody(textPlain),
+                nonce = nonce.toRequestBody(textPlain)
+            )
+
+            val envelope = resp.body()
+            val data = envelope?.data
+                ?: throw IllegalStateException(envelope?.message ?: "Server rejected live photo verification (HTTP ${resp.code()}).")
+
+            // Cache server-returned verification attempt in Room (NEVER sets locationVerified=true client-side!)
+            cacheServerVerificationAttempt(property, actor, gpsReading, data)
+            data
+        }
+    }
+
+    suspend fun fetchServerVerificationStatus(
+        actor: UserEntity,
+        localPropertyId: Long
+    ): Result<OwnerVerificationStatusDto> {
+        val property = propertyDao.getPropertyById(localPropertyId)
+            ?: return Result.failure(IllegalArgumentException("Property not found."))
+        if (property.ownerId != actor.id) {
+            return Result.failure(SecurityException("Only the property owner can inspect verification status."))
+        }
+        val accessToken = sessionManager.getAccessToken()
+            ?: return Result.failure(IllegalStateException("Not signed in to backend."))
+        val remoteId = property.remotePropertyId
+            ?: return Result.failure(IllegalStateException("Property not yet synced to backend."))
+
+        return runCatching {
+            val api = NetworkModule.createApi(sessionManager.getBackendBaseUrl())
+            val resp = api.getVerificationStatus("Bearer $accessToken", remoteId)
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null || !body.success || body.data == null) {
+                throw IllegalStateException(body?.message ?: "Unable to fetch verification status (HTTP ${resp.code()}).")
+            }
+            val serverStatus = body.data
+            // Room caches ONLY the authoritative server state
+            propertyDao.updateProperty(
+                property.copy(
+                    locationVerified = serverStatus.locationVerified,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            serverStatus
+        }
+    }
+
+    suspend fun syncCustomerNotificationsFromServer(userId: Long): Result<List<CustomerNotificationDto>> {
+        val accessToken = sessionManager.getAccessToken()
+            ?: return Result.failure(IllegalStateException("Not signed in to backend."))
+        return runCatching {
+            val api = NetworkModule.createApi(sessionManager.getBackendBaseUrl())
+            val resp = api.getNotifications("Bearer $accessToken")
+            val body = resp.body()
+            if (!resp.isSuccessful || body == null || !body.success || body.data == null) {
+                throw IllegalStateException(body?.message ?: "Failed to load notifications (HTTP ${resp.code()}).")
+            }
+            val remoteItems = body.data
+            for (item in remoteItems) {
+                interactionDao.insertNotification(
+                    NotificationEntity(
+                        id = item.id,
+                        userId = userId,
+                        title = item.title,
+                        body = item.body,
+                        type = item.type,
+                        relatedPropertyId = item.relatedPropertyId,
+                        isRead = item.read,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            remoteItems
+        }
+    }
+
+    private suspend fun resolveOrSyncRemotePropertyId(property: PropertyEntity, accessToken: String): Long? {
+        property.remotePropertyId?.let { return it }
+        val amenities = propertyDao.getAmenitiesForProperty(property.id).map { it.amenityName }
+        trySyncSingleSubmission(property.id, amenities, accessToken)
+        return propertyDao.getPropertyById(property.id)?.remotePropertyId
+    }
+
+    private suspend fun cacheServerVerificationAttempt(
+        property: PropertyEntity,
+        actor: UserEntity,
+        gpsReading: DeviceGpsReading,
+        serverResult: VerificationUploadResponseDto
+    ) {
         val now = System.currentTimeMillis()
         db.withTransaction {
-            // ALWAYS record immutable GPS verification audit log (pass OR fail)
             verificationDao.insertGpsLog(
                 GpsVerificationLogEntity(
                     propertyId = property.id,
@@ -563,62 +703,28 @@ class OutbrokerRepository(
                     userName = actor.fullName,
                     registeredLat = property.latitude,
                     registeredLng = property.longitude,
-                    capturedLat = gpsReading?.latitude,
-                    capturedLng = gpsReading?.longitude,
-                    distanceMeters = evaluation.distanceMeters,
-                    geofenceRadiusMeters = property.geofenceRadiusMeters,
-                    accuracyMeters = gpsReading?.accuracyMeters,
-                    accuracyThresholdMeters = maxAccuracy,
-                    isMockDetected = gpsReading?.isMock == true,
-                    result = evaluation.result.name,
-                    reason = evaluation.message,
+                    capturedLat = gpsReading.latitude,
+                    capturedLng = gpsReading.longitude,
+                    distanceMeters = serverResult.distanceMeters,
+                    geofenceRadiusMeters = serverResult.geofenceRadiusMeters,
+                    accuracyMeters = serverResult.accuracyMeters ?: gpsReading.accuracyMeters,
+                    accuracyThresholdMeters = serverResult.maxAccuracyMeters.toFloat(),
+                    isMockDetected = gpsReading.isMock,
+                    result = serverResult.resultCode,
+                    reason = serverResult.message,
                     createdAt = now
                 )
             )
-
-            // Only persist verified photo & set locationVerified=true if geofence + accuracy + anti-spoofing ALL pass
-            if (evaluation.passed && !imageRef.isNullOrBlank() && gpsReading != null) {
-                val existingCount = propertyDao.getImagesForProperty(property.id).size
-                propertyDao.insertImage(
-                    PropertyImageEntity(
-                        propertyId = property.id,
-                        uploaderId = actor.id,
-                        imageRef = imageRef,
-                        isCover = existingCount == 0,
-                        sortOrder = existingCount,
-                        capturedLat = gpsReading.latitude,
-                        capturedLng = gpsReading.longitude,
-                        gpsAccuracyMeters = gpsReading.accuracyMeters,
-                        distanceMeters = evaluation.distanceMeters,
-                        isMockLocation = false,
-                        captureNonce = captureNonce,
-                        verificationStatus = PhotoVerificationStatus.VERIFIED.name,
-                        capturedAt = gpsReading.capturedAtMillis
-                    )
-                )
-                val nextStatus = if (property.statusEnum == PropertyStatus.PENDING_LOCATION_VERIFICATION) {
-                    PropertyStatus.PENDING_APPROVAL.name
-                } else property.status
+            // Keep locationVerified strictly false until server confirms Admin APPROVED status
+            if (!serverResult.status.equals("APPROVED", ignoreCase = true)) {
                 propertyDao.updateProperty(
                     property.copy(
-                        locationVerified = true,
-                        status = nextStatus,
+                        locationVerified = false,
                         updatedAt = now
-                    )
-                )
-                interactionDao.insertNotification(
-                    NotificationEntity(
-                        userId = actor.id,
-                        title = "GPS Property Photo Verified",
-                        body = "'${property.title}': ${evaluation.message}",
-                        type = NotificationType.GPS_VERIFICATION.name,
-                        relatedPropertyId = property.id,
-                        createdAt = now
                     )
                 )
             }
         }
-        return evaluation
     }
 
     // --- MODULE 6: Private Property Document Verification ---
@@ -1122,7 +1228,14 @@ class OutbrokerRepository(
         }
     }
 
-    suspend fun markNotificationRead(id: Long) = interactionDao.markNotificationRead(id)
+    suspend fun markNotificationRead(id: Long) {
+        interactionDao.markNotificationRead(id)
+        val accessToken = sessionManager.getAccessToken() ?: return
+        runCatching {
+            NetworkModule.createApi(sessionManager.getBackendBaseUrl())
+                .markNotificationRead("Bearer $accessToken", id)
+        }
+    }
     suspend fun markAllNotificationsRead(userId: Long) = interactionDao.markAllNotificationsRead(userId)
 
     suspend fun saveBlueprintProgress(phaseId: Int, completedIndices: Set<Int>) {

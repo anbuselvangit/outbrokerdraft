@@ -1,12 +1,17 @@
 package com.example.data.remote
 
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.Multipart
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
+import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -14,9 +19,8 @@ import retrofit2.http.Query
  * Production Retrofit REST Contract for the OUTBROKER Customer Android App
  * targeting the Java Spring Boot + PostgreSQL backend (/api/v1/).
  *
- * Security isolation (C2): Zero Admin approval or moderation endpoints exist in the
- * customer mobile client. All property approval, rejection, change-request, and document
- * verification mutations are exclusively served to the Admin Web Dashboard via ADMIN_WEB JWTs.
+ * Security isolation: Zero Admin approval or moderation endpoints exist in the
+ * customer mobile client. User identity is always extracted from the Bearer JWT on the backend.
  */
 interface OutbrokerSpringApi {
     @GET("health")
@@ -85,12 +89,42 @@ interface OutbrokerSpringApi {
         @Path("id") propertyId: Long
     ): Response<ApiEnvelopeDto<Unit>>
 
+    @POST("properties/{id}/verification/challenge")
+    suspend fun requestVerificationChallenge(
+        @Header("Authorization") bearerToken: String,
+        @Path("id") propertyId: Long
+    ): Response<ApiEnvelopeDto<VerificationChallengeDto>>
+
+    @Multipart
     @POST("properties/{id}/verify-photo-gps")
-    suspend fun verifyPhotoGps(
+    suspend fun verifyPhotoGpsMultipart(
         @Header("Authorization") bearerToken: String,
         @Path("id") propertyId: Long,
-        @Body body: VerifyPhotoGpsDto
-    ): Response<ApiEnvelopeDto<GpsValidationResponseDto>>
+        @Part photo: MultipartBody.Part,
+        @Part("latitude") latitude: RequestBody,
+        @Part("longitude") longitude: RequestBody,
+        @Part("accuracy") accuracy: RequestBody,
+        @Part("capturedAt") capturedAt: RequestBody,
+        @Part("isMock") isMock: RequestBody,
+        @Part("nonce") nonce: RequestBody
+    ): Response<ApiEnvelopeDto<VerificationUploadResponseDto>>
+
+    @GET("properties/{id}/verification/status")
+    suspend fun getVerificationStatus(
+        @Header("Authorization") bearerToken: String,
+        @Path("id") propertyId: Long
+    ): Response<ApiEnvelopeDto<OwnerVerificationStatusDto>>
+
+    @GET("notifications")
+    suspend fun getNotifications(
+        @Header("Authorization") bearerToken: String
+    ): Response<ApiEnvelopeDto<List<CustomerNotificationDto>>>
+
+    @PATCH("notifications/{id}/read")
+    suspend fun markNotificationRead(
+        @Header("Authorization") bearerToken: String,
+        @Path("id") notificationId: Long
+    ): Response<ApiEnvelopeDto<CustomerNotificationDto>>
 
     @POST("properties/{id}/report")
     suspend fun reportProperty(
@@ -209,17 +243,49 @@ data class HealthPayloadDto(
     val serverTime: String? = null
 )
 
-data class VerifyPhotoGpsDto(
-    val capturedLat: Double?,
-    val capturedLng: Double?,
-    val accuracyMeters: Double?,
-    val isMockLocation: Boolean,
-    val captureNonce: String
+data class VerificationChallengeDto(
+    val nonce: String,
+    val expiresAt: String,
+    val geofenceRadiusMeters: Double,
+    val maxAccuracyMeters: Double,
+    val maxPhotoBytes: Long,
+    val notice: String
 )
 
-data class GpsValidationResponseDto(
+data class VerificationUploadResponseDto(
     val passed: Boolean,
+    val submissionId: Long? = null,
+    val status: String,
     val resultCode: String,
-    val distanceMeters: Double?,
+    val distanceMeters: Double? = null,
+    val accuracyMeters: Float? = null,
+    val geofenceRadiusMeters: Double = 50.0,
+    val maxAccuracyMeters: Double = 20.0,
     val message: String
+)
+
+data class OwnerVerificationStatusDto(
+    val propertyId: Long,
+    val locationVerified: Boolean,
+    val legacyPreV5Verified: Boolean = false,
+    val latestSubmissionId: Long? = null,
+    val status: String,
+    val distanceMeters: Double? = null,
+    val accuracyMeters: Float? = null,
+    val geofenceRadiusMeters: Double = 50.0,
+    val maxAccuracyMeters: Double = 20.0,
+    val capturedAt: String? = null,
+    val receivedAt: String? = null,
+    val reviewedAt: String? = null,
+    val rejectionReason: String? = null
+)
+
+data class CustomerNotificationDto(
+    val id: Long,
+    val title: String,
+    val body: String,
+    val type: String,
+    val relatedPropertyId: Long? = null,
+    val read: Boolean = false,
+    val createdAt: String? = null
 )

@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   Building2,
+  Camera,
   CheckCircle2,
   Clock,
   FileCheck2,
@@ -27,6 +28,7 @@ const SECTION_ICONS: Record<AdminSectionId, React.ComponentType<{ className?: st
   users: Users,
   properties: Building2,
   approval_verification: FileCheck2,
+  live_verifications: Camera,
   pending_properties: Clock,
   approved_properties: CheckCircle2,
   rejected_properties: XCircle,
@@ -38,6 +40,7 @@ const SECTION_ICONS: Record<AdminSectionId, React.ComponentType<{ className?: st
 
 const QUEUE_SECTION_IDS: ReadonlySet<AdminSectionId> = new Set([
   'approval_verification',
+  'live_verifications',
   'pending_properties',
   'approved_properties',
   'rejected_properties',

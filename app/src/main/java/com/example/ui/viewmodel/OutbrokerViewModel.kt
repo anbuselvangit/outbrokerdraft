@@ -54,6 +54,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+import java.io.File
+
 data class PendingOtpRegistration(
     val fullName: String,
     val email: String,
@@ -62,6 +64,28 @@ data class PendingOtpRegistration(
     val role: UserRole,
     val city: String,
     val expectedOtp: String = "482910"
+)
+
+enum class VerificationFlowStage {
+    READY,
+    CAPTURING,
+    UPLOADING,
+    PENDING_ADMIN_REVIEW,
+    APPROVED,
+    REJECTED
+}
+
+data class VerificationFlowUiState(
+    val stage: VerificationFlowStage = VerificationFlowStage.READY,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val rejectionReason: String? = null,
+    val distanceMeters: Double? = null,
+    val accuracyMeters: Float? = null,
+    val geofenceRadiusMeters: Double = 50.0,
+    val maxAccuracyMeters: Double = 20.0,
+    val activeNonce: String? = null,
+    val challengeNotice: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -102,6 +126,9 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _lastGpsEvaluation = MutableStateFlow<GeofenceEvaluation?>(null)
     val lastGpsEvaluation: StateFlow<GeofenceEvaluation?> = _lastGpsEvaluation.asStateFlow()
+
+    private val _verificationUiState = MutableStateFlow(VerificationFlowUiState())
+    val verificationUiState: StateFlow<VerificationFlowUiState> = _verificationUiState.asStateFlow()
 
     val backendBaseUrl: StateFlow<String> = repository.backendBaseUrlFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.BuildConfig.OUTBROKER_API_BASE_URL)
@@ -643,47 +670,141 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearLastGpsEvaluation() {
         _lastGpsEvaluation.value = null
+        _verificationUiState.value = VerificationFlowUiState()
     }
 
-    fun verifyLiveGpsOnly(
-        propertyId: Long,
-        permissionGranted: Boolean,
-        reading: DeviceGpsReading?
-    ) {
+    fun refreshVerificationStatus(propertyId: Long) {
         val user = currentUser.value ?: return
         viewModelScope.launch {
-            val eval = repository.verifyAndSaveLivePropertyPhoto(
-                actor = user,
-                propertyId = propertyId,
-                imageRef = null,
-                captureNonce = null,
-                permissionGranted = permissionGranted,
-                gpsReading = reading
-            )
-            _lastGpsEvaluation.value = eval
-            emitMessage(eval.message)
+            repository.fetchServerVerificationStatus(user, propertyId).onSuccess { status ->
+                val stage = when {
+                    status.locationVerified || status.status.equals("APPROVED", ignoreCase = true) -> VerificationFlowStage.APPROVED
+                    status.status.equals("PENDING_ADMIN_REVIEW", ignoreCase = true) -> VerificationFlowStage.PENDING_ADMIN_REVIEW
+                    status.status.equals("REJECTED", ignoreCase = true) -> VerificationFlowStage.REJECTED
+                    else -> VerificationFlowStage.READY
+                }
+                _verificationUiState.value = _verificationUiState.value.copy(
+                    stage = stage,
+                    distanceMeters = status.distanceMeters,
+                    accuracyMeters = status.accuracyMeters,
+                    geofenceRadiusMeters = status.geofenceRadiusMeters,
+                    maxAccuracyMeters = status.maxAccuracyMeters,
+                    rejectionReason = status.rejectionReason,
+                    errorMessage = null
+                )
+            }
+            repository.syncCustomerNotificationsFromServer(user.id)
         }
     }
 
-    fun verifyAndUploadLivePhoto(
-        propertyId: Long,
-        imageRef: String,
-        captureNonce: String,
-        permissionGranted: Boolean,
-        reading: DeviceGpsReading?
-    ) {
+    fun startCameraVerificationFlow(propertyId: Long) {
         val user = currentUser.value ?: return
         viewModelScope.launch {
-            val eval = repository.verifyAndSaveLivePropertyPhoto(
-                actor = user,
-                propertyId = propertyId,
-                imageRef = imageRef,
-                captureNonce = captureNonce,
-                permissionGranted = permissionGranted,
-                gpsReading = reading
+            _verificationUiState.value = _verificationUiState.value.copy(
+                stage = VerificationFlowStage.UPLOADING,
+                statusMessage = "Requesting single-use server verification challenge...",
+                errorMessage = null
             )
-            _lastGpsEvaluation.value = eval
-            emitMessage(eval.message)
+            repository.requestVerificationChallenge(user, propertyId).fold(
+                onSuccess = { challenge ->
+                    _verificationUiState.value = _verificationUiState.value.copy(
+                        stage = VerificationFlowStage.CAPTURING,
+                        activeNonce = challenge.nonce,
+                        geofenceRadiusMeters = challenge.geofenceRadiusMeters,
+                        maxAccuracyMeters = challenge.maxAccuracyMeters,
+                        challengeNotice = challenge.notice,
+                        statusMessage = null,
+                        errorMessage = null
+                    )
+                },
+                onFailure = { err ->
+                    _verificationUiState.value = _verificationUiState.value.copy(
+                        stage = VerificationFlowStage.READY,
+                        statusMessage = null,
+                        errorMessage = err.message ?: "Unable to request verification challenge."
+                    )
+                    emitMessage(err.message ?: "Unable to request verification challenge.")
+                }
+            )
+        }
+    }
+
+    fun cancelCameraCapture() {
+        _verificationUiState.value = _verificationUiState.value.copy(
+            stage = VerificationFlowStage.READY,
+            statusMessage = null
+        )
+    }
+
+    fun submitCapturedLivePhoto(
+        propertyId: Long,
+        photoFile: File,
+        freshReading: DeviceGpsReading?
+    ) {
+        val user = currentUser.value ?: return
+        val nonce = _verificationUiState.value.activeNonce
+        if (nonce.isNullOrBlank()) {
+            photoFile.delete()
+            _verificationUiState.value = _verificationUiState.value.copy(
+                stage = VerificationFlowStage.READY,
+                errorMessage = "Verification challenge expired. Start capture again."
+            )
+            return
+        }
+        if (freshReading == null) {
+            photoFile.delete()
+            _verificationUiState.value = _verificationUiState.value.copy(
+                stage = VerificationFlowStage.READY,
+                errorMessage = "Could not acquire a fresh high-accuracy GPS fix. Move outdoors and try again."
+            )
+            emitMessage("Fresh high-accuracy GPS fix required. Cached locations are not accepted.")
+            return
+        }
+
+        viewModelScope.launch {
+            _verificationUiState.value = _verificationUiState.value.copy(
+                stage = VerificationFlowStage.UPLOADING,
+                statusMessage = "Uploading live photo & GPS telemetry to server...",
+                errorMessage = null
+            )
+            repository.submitLivePhotoVerificationToServer(
+                actor = user,
+                localPropertyId = propertyId,
+                photoFile = photoFile,
+                gpsReading = freshReading,
+                nonce = nonce
+            ).fold(
+                onSuccess = { result ->
+                    photoFile.delete()
+                    val nextStage = when {
+                        result.passed && result.status.equals("APPROVED", ignoreCase = true) -> VerificationFlowStage.APPROVED
+                        result.passed -> VerificationFlowStage.PENDING_ADMIN_REVIEW
+                        else -> VerificationFlowStage.REJECTED
+                    }
+                    _verificationUiState.value = _verificationUiState.value.copy(
+                        stage = nextStage,
+                        activeNonce = null,
+                        distanceMeters = result.distanceMeters,
+                        accuracyMeters = result.accuracyMeters,
+                        geofenceRadiusMeters = result.geofenceRadiusMeters,
+                        maxAccuracyMeters = result.maxAccuracyMeters,
+                        statusMessage = if (result.passed) result.message else null,
+                        rejectionReason = if (!result.passed) result.message else null,
+                        errorMessage = if (!result.passed) result.message else null
+                    )
+                    emitMessage(result.message)
+                },
+                onFailure = { err ->
+                    photoFile.delete()
+                    _verificationUiState.value = _verificationUiState.value.copy(
+                        stage = VerificationFlowStage.READY,
+                        activeNonce = null,
+                        statusMessage = null,
+                        errorMessage = err.message ?: "Live verification upload failed."
+                    )
+                    emitMessage(err.message ?: "Live verification upload failed.")
+                }
+            )
         }
     }
 

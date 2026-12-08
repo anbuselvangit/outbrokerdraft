@@ -15,6 +15,10 @@ spring:
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
+  servlet:
+    multipart:
+      max-file-size: ${OUTBROKER_MAX_PHOTO_UPLOAD_SIZE:10MB}
+      max-request-size: ${OUTBROKER_MAX_PHOTO_REQUEST_SIZE:12MB}
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -30,7 +34,7 @@ management:
         include: health,info
 
 outbroker:
-  version: 0.4.0-security-approval
+  version: 0.5.0-live-verification
   cors:
     allowed-origins: ${ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
   jwt:
@@ -57,3 +61,19 @@ outbroker:
     team-domain: ${CLOUDFLARE_TEAM_DOMAIN:}
     audience: ${CLOUDFLARE_ACCESS_AUD:}
     allowed-emails: ${CLOUDFLARE_ALLOWED_ADMIN_EMAILS:}
+  storage:
+    # Production MUST supply S3/R2 keys; local fallback is permitted ONLY in non-prod profiles.
+    s3-bucket: ${OUTBROKER_S3_BUCKET:}
+    s3-region: ${OUTBROKER_S3_REGION:}
+    s3-endpoint: ${OUTBROKER_S3_ENDPOINT:}
+    s3-access-key: ${OUTBROKER_S3_ACCESS_KEY:}
+    s3-secret-key: ${OUTBROKER_S3_SECRET_KEY:}
+    s3-path-style: ${OUTBROKER_S3_PATH_STYLE:true}
+    local-private-dir: ${OUTBROKER_LOCAL_PRIVATE_STORAGE_DIR:./.outbroker-private-storage}
+  verification:
+    max-photo-bytes: ${OUTBROKER_VERIFICATION_MAX_PHOTO_BYTES:8388608}
+    challenge-ttl-seconds: ${OUTBROKER_CHALLENGE_TTL_SECONDS:600}
+    max-fix-age-seconds: ${OUTBROKER_MAX_FIX_AGE_SECONDS:120}
+    challenge-rate-limit-per-property: ${OUTBROKER_CHALLENGE_LIMIT_PER_PROPERTY:5}
+    challenge-rate-limit-per-user: ${OUTBROKER_CHALLENGE_LIMIT_PER_USER:15}
+    challenge-rate-window-seconds: ${OUTBROKER_CHALLENGE_RATE_WINDOW_SECONDS:600}

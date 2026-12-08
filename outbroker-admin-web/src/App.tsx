@@ -14,6 +14,7 @@ import { PropertyReviewPage } from './pages/PropertyReviewPage';
 import { ReportedPropertiesPage } from './pages/ReportedPropertiesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { UserManagementPage } from './pages/UserManagementPage';
+import { VerificationReviewPage } from './pages/VerificationReviewPage';
 import type { AdminSectionId, ApprovalStatusFilter } from './types/admin';
 
 const QUEUE_SECTIONS: Record<
@@ -47,6 +48,7 @@ const VALID_SHORTCUT_SECTIONS: ReadonlySet<AdminSectionId> = new Set([
   'users',
   'properties',
   'approval_verification',
+  'live_verifications',
   'pending_properties',
   'approved_properties',
   'rejected_properties',
@@ -161,6 +163,12 @@ function AdminPortalRouter() {
           onNavigate={handleSelectSection}
           onOpenQueueWithFilter={handleOpenQueueWithFilter}
           onReviewProperty={handleReviewProperty}
+          refreshSignal={refreshSignal}
+        />
+      ) : activeSection === 'live_verifications' ? (
+        <VerificationReviewPage
+          onOpenPropertyReview={handleReviewProperty}
+          onActionCompleted={handleActionCompleted}
           refreshSignal={refreshSignal}
         />
       ) : queueConfig ? (

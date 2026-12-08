@@ -33,8 +33,29 @@ public class PropertyImage {
     @Column(name = "sort_order", nullable = false)
     private int sortOrder = 0;
 
+    @Column(name = "captured_lat")
+    private Double capturedLat;
+
+    @Column(name = "captured_lng")
+    private Double capturedLng;
+
+    @Column(name = "gps_accuracy_meters")
+    private Float gpsAccuracyMeters;
+
+    @Column(name = "distance_meters")
+    private Double distanceMeters;
+
+    @Column(name = "is_mock_location", nullable = false)
+    private boolean mockLocation = false;
+
+    @Column(name = "capture_nonce", unique = true, length = 128)
+    private String captureNonce;
+
     @Column(name = "verification_status", nullable = false, length = 32)
     private String verificationStatus = "UNVERIFIED";
+
+    @Column(name = "captured_at")
+    private Instant capturedAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -55,7 +76,21 @@ public class PropertyImage {
     public void setCover(boolean cover) { this.cover = cover; }
     public int getSortOrder() { return sortOrder; }
     public void setSortOrder(int sortOrder) { this.sortOrder = sortOrder; }
+    public Double getCapturedLat() { return capturedLat; }
+    public void setCapturedLat(Double capturedLat) { this.capturedLat = capturedLat; }
+    public Double getCapturedLng() { return capturedLng; }
+    public void setCapturedLng(Double capturedLng) { this.capturedLng = capturedLng; }
+    public Float getGpsAccuracyMeters() { return gpsAccuracyMeters; }
+    public void setGpsAccuracyMeters(Float gpsAccuracyMeters) { this.gpsAccuracyMeters = gpsAccuracyMeters; }
+    public Double getDistanceMeters() { return distanceMeters; }
+    public void setDistanceMeters(Double distanceMeters) { this.distanceMeters = distanceMeters; }
+    public boolean isMockLocation() { return mockLocation; }
+    public void setMockLocation(boolean mockLocation) { this.mockLocation = mockLocation; }
+    public String getCaptureNonce() { return captureNonce; }
+    public void setCaptureNonce(String captureNonce) { this.captureNonce = captureNonce; }
     public String getVerificationStatus() { return verificationStatus; }
     public void setVerificationStatus(String verificationStatus) { this.verificationStatus = verificationStatus; }
+    public Instant getCapturedAt() { return capturedAt; }
+    public void setCapturedAt(Instant capturedAt) { this.capturedAt = capturedAt; }
     public Instant getCreatedAt() { return createdAt; }
 }

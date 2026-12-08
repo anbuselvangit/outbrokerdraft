@@ -86,6 +86,9 @@ public class Property {
     @Column(name = "location_verified", nullable = false)
     private boolean locationVerified = false;
 
+    @Column(name = "legacy_pre_v5_verified", nullable = false)
+    private boolean legacyPreV5Verified = false;
+
     @Column(nullable = false, length = 40)
     private String status = "PENDING_APPROVAL";
 
@@ -208,6 +211,8 @@ public class Property {
     public void setGeofenceRadiusMeters(double geofenceRadiusMeters) { this.geofenceRadiusMeters = geofenceRadiusMeters; }
     public boolean isLocationVerified() { return locationVerified; }
     public void setLocationVerified(boolean locationVerified) { this.locationVerified = locationVerified; }
+    public boolean isLegacyPreV5Verified() { return legacyPreV5Verified; }
+    public void setLegacyPreV5Verified(boolean legacyPreV5Verified) { this.legacyPreV5Verified = legacyPreV5Verified; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public boolean isVerifiedBadge() { return verifiedBadge; }

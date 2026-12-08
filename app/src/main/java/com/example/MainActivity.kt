@@ -259,6 +259,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
 
     val verifyTarget = verifyPropertyId?.let { id -> ownerProperties.firstOrNull { it.property.id == id } }
     if (verifyTarget != null && activeUser.roleEnum.canSubmitListings) {
+        val verificationUiState by vm.verificationUiState.collectAsStateWithLifecycle()
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -267,16 +268,15 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                 PropertyVerificationScreen(
                     propertyFull = verifyTarget,
                     gpsLogs = gpsLogs.filter { it.propertyId == verifyTarget.property.id },
-                    documents = propertyDocuments.filter { it.propertyId == verifyTarget.property.id },
-                    lastEvaluation = lastGpsEvaluation,
-                    maxAccuracyThresholdMeters = systemSettings[DatabaseSeeder.KEY_GPS_ACCURACY_THRESHOLD_M]?.toFloatOrNull() ?: 20f,
+                    uiState = verificationUiState,
                     onBack = {
                         vm.clearLastGpsEvaluation()
                         verifyPropertyId = null
                     },
-                    onVerifyGpsOnly = vm::verifyLiveGpsOnly,
-                    onVerifyAndUploadLivePhoto = vm::verifyAndUploadLivePhoto,
-                    onUploadDocument = vm::uploadPropertyDocument
+                    onRefreshStatus = vm::refreshVerificationStatus,
+                    onStartCapture = vm::startCameraVerificationFlow,
+                    onCancelCapture = vm::cancelCameraCapture,
+                    onSubmitCapturedPhoto = vm::submitCapturedLivePhoto
                 )
             }
         }

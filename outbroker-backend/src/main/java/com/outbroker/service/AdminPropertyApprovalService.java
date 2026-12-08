@@ -21,6 +21,8 @@ import com.outbroker.repository.PropertyDocumentRepository;
 import com.outbroker.repository.PropertyImageRepository;
 import com.outbroker.repository.PropertyRepository;
 import com.outbroker.repository.UserRepository;
+import com.outbroker.repository.VerificationSubmissionRepository;
+import com.outbroker.entity.VerificationSubmission;
 import com.outbroker.security.JwtTokenProvider;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
@@ -63,6 +65,7 @@ public class AdminPropertyApprovalService {
     private final UserRepository userRepository;
     private final NotificationRepository notificationRepository;
     private final AdminActivityLogRepository auditLogRepository;
+    private final VerificationSubmissionRepository verificationSubmissionRepository;
 
     public AdminPropertyApprovalService(
             PropertyRepository propertyRepository,
@@ -74,7 +77,8 @@ public class AdminPropertyApprovalService {
             GpsVerificationLogRepository gpsLogRepository,
             UserRepository userRepository,
             NotificationRepository notificationRepository,
-            AdminActivityLogRepository auditLogRepository
+            AdminActivityLogRepository auditLogRepository,
+            VerificationSubmissionRepository verificationSubmissionRepository
     ) {
         this.propertyRepository = propertyRepository;
         this.documentRepository = documentRepository;
@@ -86,6 +90,7 @@ public class AdminPropertyApprovalService {
         this.userRepository = userRepository;
         this.notificationRepository = notificationRepository;
         this.auditLogRepository = auditLogRepository;
+        this.verificationSubmissionRepository = verificationSubmissionRepository;
     }
 
     @Transactional(readOnly = true)
@@ -394,6 +399,15 @@ public class AdminPropertyApprovalService {
         if (!REVIEWABLE_STATUSES.contains(previousStatus)) {
             throw new ApiExceptions.ConflictException(
                     "Property cannot be approved from status " + previousStatus + "."
+            );
+        }
+
+        boolean hasApprovedVerification = verificationSubmissionRepository.existsByPropertyIdAndStatus(
+                property.getId(), VerificationSubmission.STATUS_APPROVED
+        );
+        if (!property.isLocationVerified() || !hasApprovedVerification) {
+            throw new ApiExceptions.ConflictException(
+                    "Property cannot be approved until a live photo and GPS verification submission has been approved by the Administrator."
             );
         }
 

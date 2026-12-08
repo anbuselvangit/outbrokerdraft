@@ -338,13 +338,13 @@ fun OwnerPropertyFormScreen(
 
     fun fetchCurrentGpsIntoForm() {
         scope.launch {
-            val reading = GpsLocationService.fetchLiveDeviceLocation(context)
+            val reading = GpsLocationService.fetchFreshHighAccuracyLocation(context)
             if (reading != null) {
                 latText = String.format(Locale.US, "%.6f", reading.latitude)
                 lngText = String.format(Locale.US, "%.6f", reading.longitude)
-                gpsStatusNote = String.format(Locale.US, "Live GPS captured (±%.1fm accuracy).", reading.accuracyMeters)
+                gpsStatusNote = String.format(Locale.US, "Fresh GPS fix captured (±%.1fm estimated accuracy).", reading.accuracyMeters)
             } else {
-                gpsStatusNote = "Unable to acquire GPS fix. Ensure Location is enabled on device."
+                gpsStatusNote = "Unable to acquire a fresh high-accuracy GPS fix. Ensure Precise Location is enabled."
             }
         }
     }
@@ -352,10 +352,9 @@ fun OwnerPropertyFormScreen(
     val gpsPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        val ok = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val ok = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
         if (ok) fetchCurrentGpsIntoForm()
-        else gpsStatusNote = "Location permission denied. Enter coordinates manually or allow GPS."
+        else gpsStatusNote = "Precise location permission denied. Enter coordinates manually or allow Precise Location."
     }
 
     // Zero-permission Android Photo Picker (Google Play policy compliant)

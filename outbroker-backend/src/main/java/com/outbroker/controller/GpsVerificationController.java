@@ -1,116 +1,88 @@
 package com.outbroker.controller;
 
-import com.outbroker.common.ApiExceptions;
 import com.outbroker.common.ApiResponse;
-import com.outbroker.entity.GpsVerificationLog;
-import com.outbroker.entity.Property;
-import com.outbroker.repository.GpsVerificationLogRepository;
-import com.outbroker.repository.PropertyRepository;
-import com.outbroker.service.GeofenceValidationService;
-import com.outbroker.service.GeofenceValidationService.GpsValidationRequest;
-import com.outbroker.service.GeofenceValidationService.GpsValidationResult;
-import jakarta.validation.Valid;
+import com.outbroker.dto.VerificationDtos;
+import com.outbroker.service.PhotoVerificationService;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
- * Hardened server-side GPS geofence & live photo verification endpoint.
- * Loads authoritative property coordinates from PostgreSQL, enforces ownership,
- * and persists every attempt to immutable gps_verification_logs.
+ * Customer-facing live photo & GPS verification endpoints.
+ * User identity is always extracted from the authenticated JWT principal, never from request fields.
  */
 @RestController
 @RequestMapping("/api/v1/properties")
 public class GpsVerificationController {
 
-    private static final double DEFAULT_MAX_ACCURACY_METERS = 20.0;
+    private final PhotoVerificationService photoVerificationService;
 
-    private final GeofenceValidationService geofenceValidationService;
-    private final PropertyRepository propertyRepository;
-    private final GpsVerificationLogRepository gpsLogRepository;
-
-    public GpsVerificationController(
-            GeofenceValidationService geofenceValidationService,
-            PropertyRepository propertyRepository,
-            GpsVerificationLogRepository gpsLogRepository
-    ) {
-        this.geofenceValidationService = geofenceValidationService;
-        this.propertyRepository = propertyRepository;
-        this.gpsLogRepository = gpsLogRepository;
+    public GpsVerificationController(PhotoVerificationService photoVerificationService) {
+        this.photoVerificationService = photoVerificationService;
     }
 
-    public record VerifyPhotoGpsPayload(
-            Double capturedLat,
-            Double capturedLng,
-            Double accuracyMeters,
-            boolean isMockLocation,
-            String captureNonce
-    ) {}
-
-    @PostMapping("/{propertyId}/verify-photo-gps")
-    @Transactional
-    public ResponseEntity<ApiResponse<GpsValidationResult>> verifyPhotoGps(
+    @PostMapping("/{propertyId}/verification/challenge")
+    public ResponseEntity<ApiResponse<VerificationDtos.ChallengeResponse>> createChallenge(
             @PathVariable Long propertyId,
-            @Valid @RequestBody VerifyPhotoGpsPayload payload,
             Authentication authentication
     ) {
         Long userId = (Long) authentication.getPrincipal();
-        Property property = propertyRepository.findById(propertyId)
-                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Property not found."));
+        VerificationDtos.ChallengeResponse challenge = photoVerificationService.issueChallenge(userId, propertyId);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Single-use verification challenge issued.", challenge));
+    }
 
-        if (!property.getOwnerId().equals(userId)) {
-            throw new ApiExceptions.ForbiddenOperationException("Only the property owner can submit GPS verification.");
-        }
-
-        // Authoritative coordinates & geofence radius come strictly from PostgreSQL, never client input
-        GpsValidationResult result = geofenceValidationService.validate(
-                new GpsValidationRequest(
-                        property.getLatitude(),
-                        property.getLongitude(),
-                        property.getGeofenceRadiusMeters(),
-                        DEFAULT_MAX_ACCURACY_METERS,
-                        payload.capturedLat(),
-                        payload.capturedLng(),
-                        payload.accuracyMeters(),
-                        payload.isMockLocation(),
-                        false,
-                        null,
-                        null,
-                        null
-                )
+    @PostMapping(value = "/{propertyId}/verify-photo-gps", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<VerificationDtos.VerificationUploadResult>> verifyPhotoGps(
+            @PathVariable Long propertyId,
+            @RequestPart("photo") MultipartFile photo,
+            @RequestParam("latitude") Double latitude,
+            @RequestParam("longitude") Double longitude,
+            @RequestParam("accuracy") Double accuracy,
+            @RequestParam("capturedAt") Long capturedAtEpochMillis,
+            @RequestParam(value = "isMock", defaultValue = "false") boolean isMock,
+            @RequestParam("nonce") String nonce,
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        VerificationDtos.VerificationUploadResult result = photoVerificationService.submitLivePhotoVerification(
+                userId,
+                propertyId,
+                photo,
+                latitude,
+                longitude,
+                accuracy,
+                capturedAtEpochMillis,
+                isMock,
+                nonce
         );
-
-        GpsVerificationLog auditLog = new GpsVerificationLog();
-        auditLog.setPropertyId(property.getId());
-        auditLog.setUserId(userId);
-        auditLog.setRegisteredLat(property.getLatitude());
-        auditLog.setRegisteredLng(property.getLongitude());
-        auditLog.setCapturedLat(payload.capturedLat());
-        auditLog.setCapturedLng(payload.capturedLng());
-        auditLog.setDistanceMeters(result.distanceMeters());
-        auditLog.setGeofenceRadiusMeters(property.getGeofenceRadiusMeters());
-        auditLog.setAccuracyMeters(payload.accuracyMeters() != null ? payload.accuracyMeters().floatValue() : null);
-        auditLog.setAccuracyThresholdMeters((float) DEFAULT_MAX_ACCURACY_METERS);
-        auditLog.setMockDetected(payload.isMockLocation());
-        auditLog.setResult(result.resultCode());
-        auditLog.setReason(result.message());
-        gpsLogRepository.save(auditLog);
-
-        if (result.passed() && !property.isLocationVerified()) {
-            property.setLocationVerified(true);
-            propertyRepository.save(property);
-        }
 
         if (!result.passed()) {
             return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
                     .body(ApiResponse.ok(result.message(), result));
         }
-        return ResponseEntity.ok(ApiResponse.ok(result.message(), result));
+
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(result.message(), result));
+    }
+
+    @GetMapping("/{propertyId}/verification/status")
+    public ResponseEntity<ApiResponse<VerificationDtos.OwnerVerificationStatusDto>> getVerificationStatus(
+            @PathVariable Long propertyId,
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        VerificationDtos.OwnerVerificationStatusDto status =
+                photoVerificationService.getOwnerVerificationStatus(userId, propertyId);
+        return ResponseEntity.ok(ApiResponse.ok("Verification status retrieved.", status));
     }
 }

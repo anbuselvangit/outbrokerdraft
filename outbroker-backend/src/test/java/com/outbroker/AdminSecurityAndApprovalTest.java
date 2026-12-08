@@ -10,10 +10,12 @@ import com.outbroker.entity.User;
 import com.outbroker.repository.AdminActivityLogRepository;
 import com.outbroker.repository.PropertyAmenityRepository;
 import com.outbroker.repository.PropertyApprovalHistoryRepository;
+import com.outbroker.repository.PropertyLocationHistoryRepository;
 import com.outbroker.repository.PropertyReportRepository;
 import com.outbroker.repository.PropertyRepository;
 import com.outbroker.repository.RefreshTokenRepository;
 import com.outbroker.repository.UserRepository;
+import com.outbroker.repository.VerificationAuditHistoryRepository;
 import com.outbroker.security.JwtTokenProvider;
 import com.outbroker.service.AdminAuthService;
 import com.outbroker.service.CustomerPropertyService;
@@ -50,6 +52,8 @@ class AdminSecurityAndApprovalTest {
     @Mock private PropertyRepository propertyRepository;
     @Mock private PropertyAmenityRepository amenityRepository;
     @Mock private PropertyApprovalHistoryRepository approvalHistoryRepository;
+    @Mock private PropertyLocationHistoryRepository locationHistoryRepository;
+    @Mock private VerificationAuditHistoryRepository verificationAuditHistoryRepository;
     @Mock private PropertyReportRepository propertyReportRepository;
 
     @Test
@@ -235,6 +239,8 @@ class AdminSecurityAndApprovalTest {
                 propertyRepository,
                 amenityRepository,
                 approvalHistoryRepository,
+                locationHistoryRepository,
+                verificationAuditHistoryRepository,
                 propertyReportRepository,
                 userRepository
         );

@@ -118,6 +118,9 @@ interface PropertyDao {
     @Query("SELECT * FROM property_amenities")
     fun observeAllAmenities(): Flow<List<PropertyAmenityEntity>>
 
+    @Query("SELECT * FROM property_amenities WHERE property_id = :propertyId")
+    suspend fun getAmenitiesForProperty(propertyId: Long): List<PropertyAmenityEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAmenities(amenities: List<PropertyAmenityEntity>)
 

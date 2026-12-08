@@ -33,6 +33,20 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     ],
   },
   {
+    id: 'live_verifications',
+    label: 'Verification Review',
+    group: 'Property Verification',
+    moduleNumber: 2,
+    summary: 'Inspect private CameraX live photo captures, Leaflet geofence maps, GPS accuracy/distance telemetry, and approve or reject verification submissions.',
+    plannedEndpoints: [
+      'GET /api/v1/admin/verifications',
+      'GET /api/v1/admin/verifications/{id}',
+      'GET /api/v1/admin/verifications/{id}/photo',
+      'PATCH /api/v1/admin/verifications/{id}/approve',
+      'PATCH /api/v1/admin/verifications/{id}/reject',
+    ],
+  },
+  {
     id: 'pending_properties',
     label: 'Pending Properties',
     group: 'Property Verification',

@@ -5,14 +5,18 @@ import com.outbroker.dto.PropertyDtos;
 import com.outbroker.entity.Property;
 import com.outbroker.entity.PropertyAmenity;
 import com.outbroker.entity.PropertyApprovalHistory;
+import com.outbroker.entity.PropertyLocationHistory;
 import com.outbroker.entity.PropertyReport;
 import com.outbroker.entity.User;
 import com.outbroker.entity.UserRole;
+import com.outbroker.entity.VerificationAuditHistory;
 import com.outbroker.repository.PropertyAmenityRepository;
 import com.outbroker.repository.PropertyApprovalHistoryRepository;
+import com.outbroker.repository.PropertyLocationHistoryRepository;
 import com.outbroker.repository.PropertyReportRepository;
 import com.outbroker.repository.PropertyRepository;
 import com.outbroker.repository.UserRepository;
+import com.outbroker.repository.VerificationAuditHistoryRepository;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -31,16 +35,21 @@ import java.util.Optional;
  * Authoritative Customer Property Service (C2).
  * - Always assigns PENDING_APPROVAL and server-side UTC submitted_at on submission.
  * - Deduplicates offline retry submissions via (owner_id, client_submission_id).
- * - Preserves original submitted_at across edits; triggers re-approval on critical updates.
+ * - Preserves original submitted_at across edits; resets location_verified and logs property_location_history
+ *   whenever coordinates change, requiring a fresh CameraX + Admin-approved verification.
  * - Soft-deletes listings so audit/approval/document history is never destroyed.
  * - Restricts public customer search strictly to server-APPROVED listings.
  */
 @Service
 public class CustomerPropertyService {
 
+    private static final double COORDINATE_CHANGE_EPSILON = 1e-6;
+
     private final PropertyRepository propertyRepository;
     private final PropertyAmenityRepository amenityRepository;
     private final PropertyApprovalHistoryRepository approvalHistoryRepository;
+    private final PropertyLocationHistoryRepository locationHistoryRepository;
+    private final VerificationAuditHistoryRepository verificationAuditHistoryRepository;
     private final PropertyReportRepository propertyReportRepository;
     private final UserRepository userRepository;
 
@@ -48,12 +57,16 @@ public class CustomerPropertyService {
             PropertyRepository propertyRepository,
             PropertyAmenityRepository amenityRepository,
             PropertyApprovalHistoryRepository approvalHistoryRepository,
+            PropertyLocationHistoryRepository locationHistoryRepository,
+            VerificationAuditHistoryRepository verificationAuditHistoryRepository,
             PropertyReportRepository propertyReportRepository,
             UserRepository userRepository
     ) {
         this.propertyRepository = propertyRepository;
         this.amenityRepository = amenityRepository;
         this.approvalHistoryRepository = approvalHistoryRepository;
+        this.locationHistoryRepository = locationHistoryRepository;
+        this.verificationAuditHistoryRepository = verificationAuditHistoryRepository;
         this.propertyReportRepository = propertyReportRepository;
         this.userRepository = userRepository;
     }
@@ -92,14 +105,27 @@ public class CustomerPropertyService {
         property.setClientSubmissionId(cleanSubmissionId);
         applyPropertyFields(property, req);
 
-        // Server unconditionally controls initial status and submission metadata
+        // Server unconditionally controls initial status, verification flags, and submission metadata
         property.setStatus("PENDING_APPROVAL");
+        property.setLocationVerified(false);
+        property.setLegacyPreV5Verified(false);
         property.setVerifiedBadge(false);
         property.setRejectionReason(null);
         property.setSubmissionCount(1);
 
         Property saved = propertyRepository.saveAndFlush(property);
         replaceAmenities(saved.getId(), req.amenities());
+
+        PropertyLocationHistory initialLoc = new PropertyLocationHistory();
+        initialLoc.setPropertyId(saved.getId());
+        initialLoc.setChangedByUserId(submitter.getId());
+        initialLoc.setPreviousLat(null);
+        initialLoc.setPreviousLng(null);
+        initialLoc.setNewLat(saved.getLatitude());
+        initialLoc.setNewLng(saved.getLongitude());
+        initialLoc.setGeofenceRadiusMeters(saved.getGeofenceRadiusMeters());
+        initialLoc.setNote("Initial property coordinates registered upon listing submission.");
+        locationHistoryRepository.save(initialLoc);
 
         PropertyApprovalHistory history = new PropertyApprovalHistory();
         history.setPropertyId(saved.getId());
@@ -133,14 +159,26 @@ public class CustomerPropertyService {
         }
 
         String previousStatus = property.getStatus();
-        boolean criticalChange = isCriticalModification(property, req);
+        double previousLat = property.getLatitude();
+        double previousLng = property.getLongitude();
+        boolean wasVerified = property.isLocationVerified() || property.isLegacyPreV5Verified();
+        boolean coordinatesChanged = Math.abs(previousLat - req.latitude()) > COORDINATE_CHANGE_EPSILON
+                || Math.abs(previousLng - req.longitude()) > COORDINATE_CHANGE_EPSILON;
+        boolean criticalChange = isCriticalModification(property, req) || coordinatesChanged;
 
         // Preserve original submittedAt (updatable = false on entity)
         applyPropertyFields(property, req);
 
+        if (coordinatesChanged) {
+            property.setLocationVerified(false);
+            property.setLegacyPreV5Verified(false);
+            property.setVerifiedBadge(false);
+        }
+
         boolean requiresReapproval = "CHANGES_REQUESTED".equals(previousStatus)
                 || "REJECTED".equals(previousStatus)
-                || ("APPROVED".equals(previousStatus) && criticalChange);
+                || ("APPROVED".equals(previousStatus) && criticalChange)
+                || (coordinatesChanged && wasVerified);
 
         if (requiresReapproval) {
             property.setStatus("PENDING_APPROVAL");
@@ -153,6 +191,32 @@ public class CustomerPropertyService {
         Property saved = propertyRepository.saveAndFlush(property);
         replaceAmenities(saved.getId(), req.amenities());
 
+        if (coordinatesChanged) {
+            PropertyLocationHistory locHistory = new PropertyLocationHistory();
+            locHistory.setPropertyId(saved.getId());
+            locHistory.setChangedByUserId(submitter.getId());
+            locHistory.setPreviousLat(previousLat);
+            locHistory.setPreviousLng(previousLng);
+            locHistory.setNewLat(saved.getLatitude());
+            locHistory.setNewLng(saved.getLongitude());
+            locHistory.setGeofenceRadiusMeters(saved.getGeofenceRadiusMeters());
+            locHistory.setNote(wasVerified
+                    ? "Coordinates modified after prior verification; location_verified reset to FALSE and fresh live photo verification is required."
+                    : "Property coordinates updated by owner.");
+            locationHistoryRepository.save(locHistory);
+
+            VerificationAuditHistory audit = new VerificationAuditHistory();
+            audit.setSubmissionId(null);
+            audit.setPropertyId(saved.getId());
+            audit.setActorUserId(submitter.getId());
+            audit.setActorRole(submitter.getRole());
+            audit.setAction("COORDINATES_CHANGED_VERIFICATION_RESET");
+            audit.setDetails(String.format(Locale.US,
+                    "Coordinates changed from (%.6f, %.6f) to (%.6f, %.6f); location_verified reset to FALSE.",
+                    previousLat, previousLng, saved.getLatitude(), saved.getLongitude()));
+            verificationAuditHistoryRepository.save(audit);
+        }
+
         if (requiresReapproval) {
             PropertyApprovalHistory history = new PropertyApprovalHistory();
             history.setPropertyId(saved.getId());
@@ -161,7 +225,9 @@ public class CustomerPropertyService {
             history.setActionType("RESUBMITTED");
             history.setPreviousStatus(previousStatus);
             history.setNewStatus("PENDING_APPROVAL");
-            history.setDecisionNote(criticalChange
+            history.setDecisionNote(coordinatesChanged
+                    ? "Property coordinates changed; location verification reset and listing returned to PENDING_APPROVAL."
+                    : criticalChange
                     ? "Listing updated with critical detail changes; returned to PENDING_APPROVAL for administrator re-review."
                     : "Listing updated and resubmitted for administrator review.");
             approvalHistoryRepository.save(history);

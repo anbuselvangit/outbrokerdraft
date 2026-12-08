@@ -88,6 +88,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ApiExceptions.TooManyRequestsException.class)
     public ResponseEntity<ApiResponse<Void>> handleRateLimited(ApiExceptions.TooManyRequestsException ex) {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))
                 .body(ApiResponse.error(ex.getMessage()));
     }
 
