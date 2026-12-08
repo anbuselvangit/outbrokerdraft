@@ -276,7 +276,7 @@ class OutbrokerRepository(
             val response = api.resetPassword(
                 com.example.data.remote.ResetPasswordRequestDto(
                     email = cleanEmail,
-                    code = cleanCode,
+                    resetCode = cleanCode,
                     newPassword = newPassword
                 )
             )
@@ -321,7 +321,7 @@ class OutbrokerRepository(
             val api = NetworkModule.createApi(baseUrl)
             val response = api.verifyEmailOtp(
                 "Bearer $token",
-                com.example.data.remote.VerifyEmailOtpRequestDto(cleanCode)
+                com.example.data.remote.VerifyEmailOtpRequestDto(otpCode = cleanCode)
             )
             val envelope = response.body()
             if (response.isSuccessful && envelope != null && envelope.success && envelope.data != null) {

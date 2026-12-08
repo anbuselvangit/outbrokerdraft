@@ -172,8 +172,8 @@ data class RegisterRequestDto(
 data class LoginRequestDto(val email: String, val password: String)
 data class RefreshTokenRequestDto(val refreshToken: String)
 data class ForgotPasswordRequestDto(val email: String)
-data class ResetPasswordRequestDto(val email: String, val code: String, val newPassword: String)
-data class VerifyEmailOtpRequestDto(val code: String)
+data class ResetPasswordRequestDto(val email: String, val resetCode: String, val newPassword: String)
+data class VerifyEmailOtpRequestDto(val otpCode: String)
 
 data class PasswordResetInitDto(
     val message: String? = null,

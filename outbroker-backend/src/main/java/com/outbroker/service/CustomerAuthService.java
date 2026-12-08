@@ -192,7 +192,7 @@ public class CustomerAuthService {
                 String code = generateSixDigitCode();
                 PasswordResetToken token = new PasswordResetToken();
                 token.setUserId(user.getId());
-                token.setCodeHash(JwtTokenProvider.sha256Hex(code));
+                token.setCodeHash(hashResetCode(user.getId(), code));
                 token.setExpiresAt(Instant.now().plusSeconds(codeTtlSeconds));
                 token.setUsed(false);
                 token.setAttemptCount(0);
@@ -206,13 +206,18 @@ public class CustomerAuthService {
     }
 
     /**
-     * Completes password reset with single-use hashed 6-digit code, 10-minute expiry,
-     * max 5 attempts, and immediate revocation of all active refresh tokens.
+     * Completes password reset with single-use keyed-HMAC hashed 6-digit code, 10-minute expiry,
+     * max 5 attempts, and immediate revocation of all active session/refresh tokens.
      * Uses noRollbackFor = BadRequestException so failed attempt counts persist atomically.
      */
     @Transactional(noRollbackFor = ApiExceptions.BadRequestException.class)
     public void resetPassword(AuthDtos.ResetPasswordRequest req) {
         validateCustomerPassword(req.newPassword());
+
+        String normalizedCode = req.resetCode() == null ? "" : req.resetCode().trim();
+        if (!normalizedCode.matches("^[0-9]{6}$")) {
+            throw new ApiExceptions.BadRequestException("Invalid or expired password reset code.");
+        }
 
         String email = req.email().trim().toLowerCase(Locale.ROOT);
         User user = userRepository.findByEmailIgnoreCase(email)
@@ -224,10 +229,10 @@ public class CustomerAuthService {
                 .orElseThrow(() -> new ApiExceptions.BadRequestException("Invalid or expired password reset code."));
 
         Instant now = Instant.now();
-        if (token.isUsed() || token.getExpiresAt().isBefore(now)) {
+        if (token.isUsed() || !token.getExpiresAt().isAfter(now)) {
             token.setUsed(true);
             passwordResetTokenRepository.saveAndFlush(token);
-            throw new ApiExceptions.BadRequestException("Password reset code has expired or was already used.");
+            throw new ApiExceptions.BadRequestException("Invalid or expired password reset code.");
         }
 
         if (token.getAttemptCount() >= maxCodeAttempts) {
@@ -238,7 +243,7 @@ public class CustomerAuthService {
             );
         }
 
-        String candidateHash = JwtTokenProvider.sha256Hex(req.resetCode().trim());
+        String candidateHash = hashResetCode(user.getId(), normalizedCode);
         if (!constantTimeEquals(token.getCodeHash(), candidateHash)) {
             int nextAttempts = token.getAttemptCount() + 1;
             token.setAttemptCount(nextAttempts);
@@ -251,7 +256,7 @@ public class CustomerAuthService {
                         "Maximum verification attempts exceeded. Please request a new reset code."
                 );
             }
-            throw new ApiExceptions.BadRequestException("Invalid password reset code.");
+            throw new ApiExceptions.BadRequestException("Invalid or expired password reset code.");
         }
 
         user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
@@ -259,9 +264,14 @@ public class CustomerAuthService {
 
         token.setUsed(true);
         passwordResetTokenRepository.save(token);
+        passwordResetTokenRepository.invalidateActiveForUser(user.getId());
 
-        // Immediately revoke all active customer refresh tokens after password reset
+        // Immediately revoke all active customer refresh and session tokens after password reset
         refreshTokenRepository.revokeAllActiveForUser(user.getId());
+    }
+
+    public String hashResetCode(Long userId, String sixDigitCode) {
+        return jwtTokenProvider.hmacSha256Hex("pwd-reset:" + userId + ":" + sixDigitCode);
     }
 
     @Transactional

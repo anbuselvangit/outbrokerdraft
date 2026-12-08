@@ -130,8 +130,13 @@ public class CustomerAuthRateLimitFilter extends OncePerRequestFilter {
         attemptsByKey.clear();
     }
 
+    private static final int MAX_TRACKED_BUCKETS = 10_000;
+
     private long checkAndRecord(String key, int maxAttempts, Instant now) {
         Instant cutoff = now.minusSeconds(windowSeconds);
+        if (attemptsByKey.size() > MAX_TRACKED_BUCKETS) {
+            pruneExpiredBuckets(cutoff);
+        }
         Deque<Instant> timestamps = attemptsByKey.computeIfAbsent(key, k -> new ArrayDeque<>());
         synchronized (timestamps) {
             while (!timestamps.isEmpty() && timestamps.peekFirst().isBefore(cutoff)) {
@@ -149,6 +154,19 @@ public class CustomerAuthRateLimitFilter extends OncePerRequestFilter {
         }
     }
 
+    private void pruneExpiredBuckets(Instant cutoff) {
+        attemptsByKey.forEach((bucketKey, deque) -> {
+            synchronized (deque) {
+                while (!deque.isEmpty() && deque.peekFirst().isBefore(cutoff)) {
+                    deque.pollFirst();
+                }
+                if (deque.isEmpty()) {
+                    attemptsByKey.remove(bucketKey, deque);
+                }
+            }
+        });
+    }
+
     private void writeTooManyRequests(HttpServletResponse response, long retryAfterSeconds) throws IOException {
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
@@ -164,8 +182,8 @@ public class CustomerAuthRateLimitFilter extends OncePerRequestFilter {
         return switch (uri) {
             case "/api/v1/auth/login" -> new RateRule("customer_login", loginMaxAttempts);
             case "/api/v1/auth/register" -> new RateRule("customer_register", registerMaxAttempts);
-            case "/api/v1/auth/forgot-password", "/api/v1/auth/reset-password" ->
-                    new RateRule("customer_password_reset", forgotMaxAttempts);
+            case "/api/v1/auth/forgot-password" -> new RateRule("customer_forgot_password", forgotMaxAttempts);
+            case "/api/v1/auth/reset-password" -> new RateRule("customer_reset_password", forgotMaxAttempts);
             case "/api/v1/auth/email-otp/send", "/api/v1/auth/email-otp/verify", "/api/v1/auth/phone-otp/send" ->
                     new RateRule("customer_otp", otpMaxAttempts);
             default -> null;

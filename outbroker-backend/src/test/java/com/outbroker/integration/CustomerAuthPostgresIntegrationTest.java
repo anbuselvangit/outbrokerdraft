@@ -84,8 +84,8 @@ class CustomerAuthPostgresIntegrationTest {
         registry.add("outbroker.jwt.secret", () -> "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
         registry.add("outbroker.admin.email", () -> "admin.authint@outbroker.in");
         registry.add("outbroker.admin.password", () -> "SuperAdmin#AuthInt2026!");
-        registry.add("outbroker.customer-auth.rate-limit-max-per-account", () -> "4");
-        registry.add("outbroker.customer-auth.rate-limit-max-per-ip", () -> "6");
+        registry.add("outbroker.customer-auth.rate-limit.login-max-attempts", () -> "4");
+        registry.add("outbroker.customer-auth.rate-limit.forgot-max-attempts", () -> "5");
     }
 
     @Autowired private MockMvc mockMvc;
@@ -108,14 +108,16 @@ class CustomerAuthPostgresIntegrationTest {
         lastEmailOtp.set(null);
         lastResetCode.set(null);
 
+        org.mockito.Mockito.when(emailOtpSender.isConfigured()).thenReturn(true);
+
         doAnswer(inv -> {
             lastEmailOtp.set(inv.getArgument(1));
-            return null;
-        }).when(emailOtpSender).sendEmailVerificationOtp(anyString(), anyString(), anyLong());
+            return true;
+        }).when(emailOtpSender).sendEmailOtp(anyString(), anyString(), anyLong());
 
         doAnswer(inv -> {
             lastResetCode.set(inv.getArgument(1));
-            return null;
+            return true;
         }).when(emailOtpSender).sendPasswordResetCode(anyString(), anyString(), anyLong());
     }
 
@@ -191,7 +193,7 @@ class CustomerAuthPostgresIntegrationTest {
         mockMvc.perform(post("/api/v1/auth/email-otp/verify")
                         .header("Authorization", "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("code", lastEmailOtp.get()))))
+                        .content(objectMapper.writeValueAsString(Map.of("otpCode", lastEmailOtp.get()))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.emailVerified").value(true));
 
@@ -271,7 +273,7 @@ class CustomerAuthPostgresIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "email", "owner.v7@outbroker.in",
-                                "code", resetCode,
+                                "resetCode", resetCode,
                                 "newPassword", "ResetPass99"
                         ))))
                 .andExpect(status().isOk());
@@ -280,6 +282,11 @@ class CustomerAuthPostgresIntegrationTest {
         mockMvc.perform(post("/api/v1/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("refreshToken", ownerRefresh))))
+                .andExpect(status().isForbidden());
+
+        // Prior access token must also be revoked immediately
+        mockMvc.perform(get("/api/v1/auth/me")
+                        .header("Authorization", "Bearer " + ownerToken))
                 .andExpect(status().isUnauthorized());
 
         // Reusing reset code fails with 400
@@ -287,7 +294,7 @@ class CustomerAuthPostgresIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "email", "owner.v7@outbroker.in",
-                                "code", resetCode,
+                                "resetCode", resetCode,
                                 "newPassword", "AnotherPass88"
                         ))))
                 .andExpect(status().isBadRequest());
@@ -301,7 +308,7 @@ class CustomerAuthPostgresIntegrationTest {
                                     "email", "owner.v7@outbroker.in",
                                     "password", "WrongPass99"
                             ))))
-                    .andExpect(status().isUnauthorized());
+                    .andExpect(status().isBadRequest());
         }
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

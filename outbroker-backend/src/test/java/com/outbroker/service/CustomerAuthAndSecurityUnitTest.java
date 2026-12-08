@@ -98,8 +98,9 @@ class CustomerAuthAndSecurityUnitTest {
         passwordEncoder = new BCryptPasswordEncoder(4);
         jwtTokenProvider = new JwtTokenProvider(
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                15,
-                14
+                900_000L,
+                1_209_600_000L,
+                null
         );
         phoneOtpSender = new NoOpPhoneOtpSender();
         authService = new CustomerAuthService(
@@ -107,12 +108,10 @@ class CustomerAuthAndSecurityUnitTest {
                 refreshTokenRepository,
                 passwordResetTokenRepository,
                 emailOtpTokenRepository,
-                passwordEncoder,
-                jwtTokenProvider,
                 emailOtpSender,
                 phoneOtpSender,
-                600L,
-                5,
+                passwordEncoder,
+                jwtTokenProvider,
                 600L,
                 5
         );
@@ -207,7 +206,7 @@ class CustomerAuthAndSecurityUnitTest {
         });
         org.mockito.Mockito.doAnswer(inv -> {
             deliveredCode.set(inv.getArgument(1));
-            return null;
+            return true;
         }).when(emailOtpSender).sendPasswordResetCode(anyString(), anyString(), anyLong());
 
         AuthDtos.PasswordResetInitResponse missingResp = authService.forgotPassword(new AuthDtos.ForgotPasswordRequest("unknown@outbroker.in"));
@@ -219,17 +218,18 @@ class CustomerAuthAndSecurityUnitTest {
         assertNotNull(deliveredCode.get());
         assertTrue(deliveredCode.get().matches("\\d{6}"), "Reset code must be 6 digits");
         assertNotNull(savedToken.get());
-        assertNotEquals(deliveredCode.get(), savedToken.get().getTokenHash(), "Code must be stored hashed, never plaintext");
-        assertEquals(64, savedToken.get().getTokenHash().length());
+        assertNotEquals(deliveredCode.get(), savedToken.get().getCodeHash(), "Code must be stored hashed, never plaintext");
+        assertNotEquals(JwtTokenProvider.sha256Hex(deliveredCode.get()), savedToken.get().getCodeHash(), "Code hash must be keyed, not bare unsalted SHA-256");
+        assertEquals(64, savedToken.get().getCodeHash().length());
 
         // Perform valid reset
-        when(passwordResetTokenRepository.findTopByUserIdOrderByCreatedAtDesc(10L))
+        when(passwordResetTokenRepository.findTopByUserIdAndUsedFalseOrderByCreatedAtDesc(10L))
                 .thenReturn(Optional.of(savedToken.get()));
         authService.resetPassword(new AuthDtos.ResetPasswordRequest("owner@outbroker.in", deliveredCode.get(), "NewPass2026"));
 
         assertTrue(savedToken.get().isUsed());
         assertTrue(passwordEncoder.matches("NewPass2026", user.getPasswordHash()));
-        verify(refreshTokenRepository, times(1)).revokeAllActiveForUser(org.mockito.ArgumentMatchers.eq(10L), any(Instant.class));
+        verify(refreshTokenRepository, times(1)).revokeAllActiveForUser(10L);
 
         // Reusing the same code must fail
         assertThrows(
@@ -246,26 +246,26 @@ class CustomerAuthAndSecurityUnitTest {
         // Expired token
         PasswordResetToken expired = new PasswordResetToken();
         expired.setUserId(11L);
-        expired.setTokenHash(CustomerAuthService.sha256Hex("123456"));
+        expired.setCodeHash(authService.hashResetCode(11L, "123456"));
         expired.setExpiresAt(Instant.now().minusSeconds(5));
         expired.setUsed(false);
         expired.setAttemptCount(0);
-        when(passwordResetTokenRepository.findTopByUserIdOrderByCreatedAtDesc(11L)).thenReturn(Optional.of(expired));
+        when(passwordResetTokenRepository.findTopByUserIdAndUsedFalseOrderByCreatedAtDesc(11L)).thenReturn(Optional.of(expired));
 
         assertThrows(
                 ApiExceptions.BadRequestException.class,
                 () -> authService.resetPassword(new AuthDtos.ResetPasswordRequest("retry@outbroker.in", "123456", "NewPass123"))
         );
-        verify(refreshTokenRepository, never()).revokeAllActiveForUser(anyLong(), any(Instant.class));
+        verify(refreshTokenRepository, never()).revokeAllActiveForUser(anyLong());
 
         // Fresh token: 5 wrong attempts invalidate it so even the right code fails on attempt 6
         PasswordResetToken active = new PasswordResetToken();
         active.setUserId(11L);
-        active.setTokenHash(CustomerAuthService.sha256Hex("654321"));
+        active.setCodeHash(authService.hashResetCode(11L, "654321"));
         active.setExpiresAt(Instant.now().plusSeconds(300));
         active.setUsed(false);
         active.setAttemptCount(0);
-        when(passwordResetTokenRepository.findTopByUserIdOrderByCreatedAtDesc(11L)).thenReturn(Optional.of(active));
+        when(passwordResetTokenRepository.findTopByUserIdAndUsedFalseOrderByCreatedAtDesc(11L)).thenReturn(Optional.of(active));
 
         for (int i = 1; i <= 5; i++) {
             assertThrows(
@@ -289,6 +289,7 @@ class CustomerAuthAndSecurityUnitTest {
         User user = activeUser(20L, "otpuser@outbroker.in", "OWNER", false);
         when(userRepository.findById(20L)).thenReturn(Optional.of(user));
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(emailOtpSender.isConfigured()).thenReturn(true);
 
         AtomicReference<String> sentCode = new AtomicReference<>();
         AtomicReference<EmailOtpToken> savedOtp = new AtomicReference<>();
@@ -299,16 +300,16 @@ class CustomerAuthAndSecurityUnitTest {
         });
         org.mockito.Mockito.doAnswer(inv -> {
             sentCode.set(inv.getArgument(1));
-            return null;
-        }).when(emailOtpSender).sendEmailVerificationOtp(anyString(), anyString(), anyLong());
+            return true;
+        }).when(emailOtpSender).sendEmailOtp(anyString(), anyString(), anyLong());
 
         AuthDtos.OtpDispatchResponse dispatch = authService.sendEmailOtp(20L);
-        assertEquals("EMAIL", dispatch.channel());
+        assertTrue(dispatch.providerConfigured());
         assertTrue(dispatch.delivered());
         assertNotNull(sentCode.get());
         assertTrue(sentCode.get().matches("\\d{6}"));
 
-        when(emailOtpTokenRepository.findTopByUserIdOrderByCreatedAtDesc(20L)).thenReturn(Optional.of(savedOtp.get()));
+        when(emailOtpTokenRepository.findTopByUserIdAndUsedFalseOrderByCreatedAtDesc(20L)).thenReturn(Optional.of(savedOtp.get()));
 
         // Wrong code increments attempt count
         assertThrows(
@@ -319,7 +320,7 @@ class CustomerAuthAndSecurityUnitTest {
         assertFalse(user.isEmailVerified());
 
         // Correct code verifies email
-        AuthDtos.AuthUserDto verified = authService.verifyEmailOtp(20L, new AuthDtos.VerifyEmailOtpRequest(sentCode.get()));
+        AuthDtos.UserProfileResponse verified = authService.verifyEmailOtp(20L, new AuthDtos.VerifyEmailOtpRequest(sentCode.get()));
         assertTrue(verified.emailVerified());
         assertTrue(user.isEmailVerified());
         assertTrue(savedOtp.get().isUsed());
@@ -453,10 +454,10 @@ class CustomerAuthAndSecurityUnitTest {
     // 8. CustomerAuthRateLimitFilter enforces both IP and account limits with 429 + Retry-After
     @Test
     void customerAuthRateLimitFilter_returns429WithRetryAfter_byIpAndByAccount() throws Exception {
-        CustomerAuthRateLimitFilter filter = new CustomerAuthRateLimitFilter(new ObjectMapper(), 2, 3, 600);
+        CustomerAuthRateLimitFilter filter = new CustomerAuthRateLimitFilter(2, 2, 3, 3, 600, new ObjectMapper());
         FilterChain chain = mock(FilterChain.class);
 
-        // Same account across different IPs -> blocked on 3rd attempt (account limit = 2)
+        // Same account across different IPs -> blocked on 3rd attempt (login limit = 2)
         for (int i = 1; i <= 3; i++) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/v1/auth/login");
             req.setRemoteAddr("10.0.0." + i);
@@ -474,7 +475,7 @@ class CustomerAuthAndSecurityUnitTest {
             }
         }
 
-        // Different accounts from the same IP -> blocked on 4th attempt (IP limit = 3)
+        // Different accounts from the same IP -> blocked on 4th attempt (forgot-password limit = 3)
         filter.clearBuckets();
         for (int i = 1; i <= 4; i++) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/v1/auth/forgot-password");
@@ -488,6 +489,24 @@ class CustomerAuthAndSecurityUnitTest {
                 assertEquals(200, res.getStatus());
             } else {
                 assertEquals(429, res.getStatus(), "IP limit must trigger 429 across distinct accounts");
+                assertNotNull(res.getHeader("Retry-After"));
+            }
+        }
+
+        // Reset-password endpoint enforces its own bucket (limit = 3)
+        filter.clearBuckets();
+        for (int i = 1; i <= 4; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/v1/auth/reset-password");
+            req.setRemoteAddr("192.168.1." + (60 + i));
+            req.setContentType("application/json");
+            req.setContent("{\"email\":\"victim@outbroker.in\",\"resetCode\":\"000000\",\"newPassword\":\"NewPass123\"}".getBytes(StandardCharsets.UTF_8));
+            MockHttpServletResponse res = new MockHttpServletResponse();
+
+            filter.doFilter(req, res, chain);
+            if (i <= 3) {
+                assertEquals(200, res.getStatus());
+            } else {
+                assertEquals(429, res.getStatus(), "Reset-password account limit must trigger 429");
                 assertNotNull(res.getHeader("Retry-After"));
             }
         }

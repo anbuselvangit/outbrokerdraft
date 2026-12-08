@@ -1,5 +1,6 @@
 package com.outbroker.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -69,6 +70,7 @@ public final class AuthDtos {
             @Email(message = "Enter a valid email address")
             String email,
 
+            @JsonAlias("code")
             @NotBlank(message = "Verification code is required")
             @Pattern(regexp = "^[0-9]{6}$", message = "Reset code must be 6 digits")
             String resetCode,
@@ -80,6 +82,7 @@ public final class AuthDtos {
     ) {}
 
     public record VerifyEmailOtpRequest(
+            @JsonAlias("code")
             @NotBlank(message = "Verification code is required")
             @Pattern(regexp = "^[0-9]{6}$", message = "OTP code must be 6 digits")
             String otpCode

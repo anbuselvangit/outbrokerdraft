@@ -60,21 +60,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         User user = optUser.get();
                         String role = user.getRole().toUpperCase();
 
+                        boolean sessionActive = sessionJti != null
+                                && !sessionJti.isBlank()
+                                && refreshTokenRepository.existsBySessionJtiAndRevokedFalseAndExpiresAtAfter(
+                                        sessionJti, Instant.now()
+                                );
+                        boolean isPortalRole = "ADMIN".equals(role) || "MODERATOR".equals(role);
                         boolean audienceValid;
                         if (isAdminRoute) {
-                            boolean sessionActive = sessionJti != null
-                                    && !sessionJti.isBlank()
-                                    && refreshTokenRepository.existsBySessionJtiAndRevokedFalseAndExpiresAtAfter(
-                                            sessionJti, Instant.now()
-                                    );
-                            boolean isPortalRole = "ADMIN".equals(role) || "MODERATOR".equals(role);
                             audienceValid = JwtTokenProvider.AUDIENCE_ADMIN.equals(audience)
                                     && isPortalRole
                                     && sessionActive;
                         } else {
-                            boolean isPortalRole = "ADMIN".equals(role) || "MODERATOR".equals(role);
                             audienceValid = JwtTokenProvider.AUDIENCE_CUSTOMER.equals(audience)
-                                    && !isPortalRole;
+                                    && !isPortalRole
+                                    && sessionActive;
                         }
 
                         if (audienceValid) {
