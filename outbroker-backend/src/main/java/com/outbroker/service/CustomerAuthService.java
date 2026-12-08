@@ -76,9 +76,9 @@ public class CustomerAuthService {
     public AuthDtos.AuthTokenResponse login(AuthDtos.LoginRequest req) {
         User user = userRepository.findByEmailIgnoreCase(req.email().trim())
                 .orElseThrow(() -> new ApiExceptions.BadRequestException("Invalid email or password."));
-        if ("ADMIN".equalsIgnoreCase(user.getRole())) {
+        if ("ADMIN".equalsIgnoreCase(user.getRole()) || "MODERATOR".equalsIgnoreCase(user.getRole())) {
             throw new ApiExceptions.ForbiddenOperationException(
-                    "Administrator accounts must sign in on the OUTBROKER Admin Web Dashboard."
+                    "Administrator and moderator accounts must sign in on the OUTBROKER Admin Web Dashboard."
             );
         }
         if (!passwordEncoder.matches(req.password(), user.getPasswordHash())) {
@@ -114,7 +114,9 @@ public class CustomerAuthService {
 
         User user = userRepository.findById(token.getUserId())
                 .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("User not found."));
-        if ("ADMIN".equalsIgnoreCase(user.getRole()) || !"ACTIVE".equalsIgnoreCase(user.getStatus())) {
+        if ("ADMIN".equalsIgnoreCase(user.getRole())
+                || "MODERATOR".equalsIgnoreCase(user.getRole())
+                || !"ACTIVE".equalsIgnoreCase(user.getStatus())) {
             token.setRevoked(true);
             refreshTokenRepository.save(token);
             throw new ApiExceptions.ForbiddenOperationException("Customer session is no longer active.");

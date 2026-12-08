@@ -813,7 +813,7 @@ describe('OUTBROKER ADMIN PWA — Security, Session Hardening, Safe Updates & Mo
     await user.click(screen.getByTestId('bottom-nav-more'));
     const drawer = await screen.findByTestId('mobile-nav-drawer');
     expect(drawer).toBeInTheDocument();
-    for (const item of ADMIN_NAV_ITEMS) {
+    for (const item of ADMIN_NAV_ITEMS.filter((nav) => !nav.moderatorOnly)) {
       expect(drawer.querySelector(`[data-testid="nav-${item.id}"]`)).not.toBeNull();
     }
 

@@ -62,7 +62,7 @@ public class AdminAuthController {
     }
 
     @PostMapping("/logout")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
     public ResponseEntity<ApiResponse<Void>> logout(
             Authentication authentication,
             @RequestBody(required = false) AuthDtos.LogoutRequest request
@@ -70,18 +70,18 @@ public class AdminAuthController {
         Long adminId = (Long) authentication.getPrincipal();
         String token = request != null ? request.refreshToken() : null;
         adminAuthService.logoutAdmin(adminId, token);
-        return ResponseEntity.ok(ApiResponse.ok("Administrator signed out", null));
+        return ResponseEntity.ok(ApiResponse.ok("Portal account signed out", null));
     }
 
     @GetMapping("/me")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
     public ResponseEntity<ApiResponse<AdminAuthDtos.AdminProfile>> me(Authentication authentication) {
         Long adminId = (Long) authentication.getPrincipal();
-        return ResponseEntity.ok(ApiResponse.ok("Active administrator profile", adminAuthService.getAuthenticatedAdmin(adminId)));
+        return ResponseEntity.ok(ApiResponse.ok("Active portal profile", adminAuthService.getAuthenticatedAdmin(adminId)));
     }
 
     @PostMapping("/change-password")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
     public ResponseEntity<ApiResponse<AdminAuthDtos.AdminSessionResponse>> changePassword(
             Authentication authentication,
             @Valid @RequestBody AdminAuthDtos.ChangePasswordRequest request
@@ -89,7 +89,7 @@ public class AdminAuthController {
         Long adminId = (Long) authentication.getPrincipal();
         AdminAuthDtos.AdminSessionResponse rotated = adminAuthService.changeAdminPassword(adminId, request);
         return ResponseEntity.ok(ApiResponse.ok(
-                "Administrator password updated and all previous sessions revoked",
+                "Password updated and all previous sessions revoked",
                 rotated
         ));
     }

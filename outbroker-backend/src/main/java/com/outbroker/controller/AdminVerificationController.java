@@ -20,12 +20,13 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * Strict single-ADMIN verification review & authenticated private photo streaming endpoints.
- * No moderator or customer access is permitted; non-ADMIN callers receive HTTP 403.
+ * Verification review & authenticated private photo streaming endpoints.
+ * - Read endpoints (list, detail, private JPEG stream) require ADMIN or a MODERATOR explicitly
+ *   assigned VERIFICATION_REVIEW:READ in PostgreSQL.
+ * - Approval and rejection remain strictly ADMIN-only and can never be delegated.
  */
 @RestController
 @RequestMapping("/api/v1/admin/verifications")
-@PreAuthorize("hasRole('ADMIN')")
 public class AdminVerificationController {
 
     private final PhotoVerificationService photoVerificationService;
@@ -35,7 +36,7 @@ public class AdminVerificationController {
     }
 
     @GetMapping
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("@perm.can(authentication, 'VERIFICATION_REVIEW', 'READ')")
     public ResponseEntity<ApiResponse<List<VerificationDtos.AdminVerificationSubmissionDto>>> listSubmissions(
             @RequestParam(required = false, defaultValue = "ALL") String status
     ) {
@@ -45,7 +46,7 @@ public class AdminVerificationController {
     }
 
     @GetMapping("/{submissionId}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("@perm.can(authentication, 'VERIFICATION_REVIEW', 'READ')")
     public ResponseEntity<ApiResponse<VerificationDtos.AdminVerificationSubmissionDto>> getSubmission(
             @PathVariable Long submissionId
     ) {
@@ -56,13 +57,13 @@ public class AdminVerificationController {
     }
 
     @GetMapping(value = "/{submissionId}/photo", produces = MediaType.IMAGE_JPEG_VALUE)
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("@perm.can(authentication, 'VERIFICATION_REVIEW', 'READ')")
     public ResponseEntity<byte[]> streamPrivatePhoto(
             @PathVariable Long submissionId,
             Authentication authentication
     ) {
-        Long adminId = (Long) authentication.getPrincipal();
-        byte[] jpegBytes = photoVerificationService.loadSubmissionPhotoForAdmin(submissionId, adminId);
+        Long actorId = (Long) authentication.getPrincipal();
+        byte[] jpegBytes = photoVerificationService.loadSubmissionPhotoForAdmin(submissionId, actorId);
 
         return ResponseEntity.ok()
                 .contentType(MediaType.IMAGE_JPEG)

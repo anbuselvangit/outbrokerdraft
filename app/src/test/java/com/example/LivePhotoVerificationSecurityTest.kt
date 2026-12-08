@@ -121,6 +121,63 @@ class LivePhotoVerificationSecurityTest {
         )
     }
 
+    @Test
+    fun serverErrorEnvelopeParsingHandles400_413_415Payloads() {
+        val geofenceJson = """
+            {
+              "success": false,
+              "message": "Captured location is 142.5m from registered property pin (limit 50m).",
+              "data": {
+                "passed": false,
+                "status": "AUTO_REJECTED",
+                "resultCode": "REJECTED_OUTSIDE_GEOFENCE",
+                "distanceMeters": 142.5,
+                "accuracyMeters": 9.2,
+                "geofenceRadiusMeters": 50.0,
+                "maxAccuracyMeters": 20.0,
+                "message": "Captured location is 142.5m from registered property pin (limit 50m)."
+              }
+            }
+        """.trimIndent()
+
+        val parsed400 = com.example.data.remote.NetworkModule.parseVerificationUploadErrorEnvelope(geofenceJson)
+        org.junit.Assert.assertNotNull(parsed400)
+        org.junit.Assert.assertFalse(parsed400!!.success)
+        org.junit.Assert.assertEquals("REJECTED_OUTSIDE_GEOFENCE", parsed400.data?.resultCode)
+        org.junit.Assert.assertEquals(142.5, parsed400.data?.distanceMeters ?: 0.0, 0.01)
+        org.junit.Assert.assertFalse(parsed400.data?.passed ?: true)
+
+        val tooLargeJson = """
+            {
+              "success": false,
+              "message": "Verification photo exceeds maximum allowed size of 5 MB.",
+              "data": {
+                "passed": false,
+                "status": "AUTO_REJECTED",
+                "resultCode": "REJECTED_PHOTO_TOO_LARGE",
+                "message": "Verification photo exceeds maximum allowed size of 5 MB."
+              }
+            }
+        """.trimIndent()
+        val parsed413 = com.example.data.remote.NetworkModule.parseVerificationUploadErrorEnvelope(tooLargeJson)
+        org.junit.Assert.assertEquals("REJECTED_PHOTO_TOO_LARGE", parsed413?.data?.resultCode)
+
+        val unsupportedJson = """
+            {
+              "success": false,
+              "message": "Unsupported image format. Only JPEG images are accepted.",
+              "data": {
+                "passed": false,
+                "status": "AUTO_REJECTED",
+                "resultCode": "REJECTED_INVALID_IMAGE",
+                "message": "Unsupported image format. Only JPEG images are accepted."
+              }
+            }
+        """.trimIndent()
+        val parsed415 = com.example.data.remote.NetworkModule.parseVerificationUploadErrorEnvelope(unsupportedJson)
+        org.junit.Assert.assertEquals("REJECTED_INVALID_IMAGE", parsed415?.data?.resultCode)
+    }
+
     private fun stripComments(source: String): String {
         val withoutBlock = source.replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
         return withoutBlock.replace(Regex("//.*"), "")

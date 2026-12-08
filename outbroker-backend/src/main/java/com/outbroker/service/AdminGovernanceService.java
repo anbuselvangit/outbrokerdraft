@@ -263,7 +263,7 @@ public class AdminGovernanceService {
             Long actingAdminId,
             AdminGovernanceDtos.ResolveReportRequest request
     ) {
-        User admin = requireActiveAdmin(actingAdminId);
+        User admin = requireActivePortalActor(actingAdminId);
         if (request == null || request.status() == null || request.status().isBlank()) {
             throw new ApiExceptions.BadRequestException("Resolution status (RESOLVED or DISMISSED) is required.");
         }
@@ -587,6 +587,17 @@ public class AdminGovernanceService {
             throw new ApiExceptions.ForbiddenOperationException("Active administrator privileges required.");
         }
         return admin;
+    }
+
+    private User requireActivePortalActor(Long actorId) {
+        User actor = userRepository.findById(actorId)
+                .orElseThrow(() -> new ApiExceptions.ForbiddenOperationException("Admin portal account not found."));
+        boolean isPortalRole = "ADMIN".equalsIgnoreCase(actor.getRole())
+                || "MODERATOR".equalsIgnoreCase(actor.getRole());
+        if (!isPortalRole || !"ACTIVE".equalsIgnoreCase(actor.getStatus())) {
+            throw new ApiExceptions.ForbiddenOperationException("Active administrator or moderator privileges required.");
+        }
+        return actor;
     }
 
     private void logAdminAction(Long adminId, String action, String targetType, Long targetId, String summary) {

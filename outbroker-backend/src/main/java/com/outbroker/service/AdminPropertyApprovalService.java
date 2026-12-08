@@ -328,7 +328,7 @@ public class AdminPropertyApprovalService {
 
     @Transactional
     public PropertyDtos.PropertyReviewDetailDto startReview(Long propertyId, Long adminId, Long expectedVersion) {
-        User admin = requireActiveAdmin(adminId);
+        User admin = requireActivePortalActor(adminId);
         Property property = requireProperty(propertyId);
         verifyExpectedVersion(property, expectedVersion);
 
@@ -367,9 +367,9 @@ public class AdminPropertyApprovalService {
             Long actingAdminId,
             PropertyDtos.AssignAdminRequest request
     ) {
-        User actingAdmin = requireActiveAdmin(actingAdminId);
+        User actingAdmin = requireActivePortalActor(actingAdminId);
         Long targetAdminId = request != null && request.adminId() != null ? request.adminId() : actingAdminId;
-        User targetAdmin = requireActiveAdmin(targetAdminId);
+        User targetAdmin = requireActivePortalActor(targetAdminId);
 
         Property property = requireProperty(propertyId);
         verifyExpectedVersion(property, request != null ? request.expectedVersion() : null);
@@ -533,7 +533,7 @@ public class AdminPropertyApprovalService {
             Long adminId,
             PropertyDtos.AdminDecisionRequest request
     ) {
-        User admin = requireActiveAdmin(adminId);
+        User admin = requireActivePortalActor(adminId);
         if (request == null || request.note() == null || request.note().trim().length() < 5) {
             throw new ApiExceptions.BadRequestException("A suspension reason (min 5 characters) is mandatory.");
         }
@@ -569,7 +569,7 @@ public class AdminPropertyApprovalService {
             Long adminId,
             PropertyDtos.AdminDecisionRequest request
     ) {
-        User admin = requireActiveAdmin(adminId);
+        User admin = requireActivePortalActor(adminId);
         Property property = requireProperty(propertyId);
         verifyExpectedVersion(property, request != null ? request.expectedVersion() : null);
 
@@ -612,7 +612,7 @@ public class AdminPropertyApprovalService {
             Long adminId,
             PropertyDtos.AdminDecisionRequest request
     ) {
-        User admin = requireActiveAdmin(adminId);
+        User admin = requireActivePortalActor(adminId);
         if (request == null || request.note() == null || request.note().trim().length() < 5) {
             throw new ApiExceptions.BadRequestException("A deletion/archival reason (min 5 characters) is mandatory.");
         }
@@ -710,7 +710,7 @@ public class AdminPropertyApprovalService {
 
     @Transactional(readOnly = true)
     public PropertyDtos.SignedDocumentAccessDto generateSignedDocumentAccess(Long documentId, Long adminId) {
-        User admin = requireActiveAdmin(adminId);
+        User admin = requireActivePortalActor(adminId);
         PropertyDocument doc = documentRepository.findById(documentId)
                 .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Property document not found."));
 
@@ -839,6 +839,17 @@ public class AdminPropertyApprovalService {
             throw new ApiExceptions.ForbiddenOperationException("Active administrator privileges required.");
         }
         return admin;
+    }
+
+    private User requireActivePortalActor(Long actorId) {
+        User actor = userRepository.findById(actorId)
+                .orElseThrow(() -> new ApiExceptions.ForbiddenOperationException("Admin portal account not found."));
+        boolean isPortalRole = "ADMIN".equalsIgnoreCase(actor.getRole())
+                || "MODERATOR".equalsIgnoreCase(actor.getRole());
+        if (!isPortalRole || !"ACTIVE".equalsIgnoreCase(actor.getStatus())) {
+            throw new ApiExceptions.ForbiddenOperationException("Active administrator or moderator privileges required.");
+        }
+        return actor;
     }
 
     private void verifyExpectedVersion(Property property, Long expectedVersion) {

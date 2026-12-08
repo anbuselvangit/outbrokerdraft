@@ -67,12 +67,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     && refreshTokenRepository.existsBySessionJtiAndRevokedFalseAndExpiresAtAfter(
                                             sessionJti, Instant.now()
                                     );
+                            boolean isPortalRole = "ADMIN".equals(role) || "MODERATOR".equals(role);
                             audienceValid = JwtTokenProvider.AUDIENCE_ADMIN.equals(audience)
-                                    && "ADMIN".equals(role)
+                                    && isPortalRole
                                     && sessionActive;
                         } else {
+                            boolean isPortalRole = "ADMIN".equals(role) || "MODERATOR".equals(role);
                             audienceValid = JwtTokenProvider.AUDIENCE_CUSTOMER.equals(audience)
-                                    && !"ADMIN".equals(role);
+                                    && !isPortalRole;
                         }
 
                         if (audienceValid) {

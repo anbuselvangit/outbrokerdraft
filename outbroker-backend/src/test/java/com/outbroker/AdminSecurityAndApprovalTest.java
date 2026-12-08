@@ -29,6 +29,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.util.List;
 import java.util.Optional;
@@ -71,6 +73,14 @@ class AdminSecurityAndApprovalTest {
         ResponseEntity<ApiResponse<Void>> rateLimited =
                 handler.handleRateLimited(new ApiExceptions.TooManyRequestsException("Too many attempts"));
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, rateLimited.getStatusCode());
+
+        ResponseEntity<ApiResponse<Void>> tooLarge =
+                handler.handleMaxUploadSize(new MaxUploadSizeExceededException(5_242_880L));
+        assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, tooLarge.getStatusCode());
+
+        ResponseEntity<ApiResponse<Void>> unsupportedMedia =
+                handler.handleUnsupportedMediaType(new HttpMediaTypeNotSupportedException("Unsupported image format"));
+        assertEquals(HttpStatus.UNSUPPORTED_MEDIA_TYPE, unsupportedMedia.getStatusCode());
     }
 
     @Test
@@ -190,7 +200,7 @@ class AdminSecurityAndApprovalTest {
                 false
         );
 
-        service.ensureConfiguredAdminProvisioned();
+        service.ensureEnvAdminProvisioned();
 
         assertEquals(rotatedHash, existingAdmin.getPasswordHash());
         assertFalse(existingAdmin.isMustChangePassword());
@@ -199,11 +209,8 @@ class AdminSecurityAndApprovalTest {
 
     @Test
     void c1StartupProvisioningFailsSafelyOnCustomerEmailCollision() {
-        User customer = new User();
-        customer.setEmail("conflict@outbroker.in");
-        customer.setRole("TENANT");
         when(userRepository.findFirstByRoleIgnoreCase("ADMIN")).thenReturn(Optional.empty());
-        when(userRepository.findByEmailIgnoreCase("conflict@outbroker.in")).thenReturn(Optional.of(customer));
+        when(userRepository.existsByEmailIgnoreCase("conflict@outbroker.in")).thenReturn(true);
 
         AdminAuthService service = new AdminAuthService(
                 userRepository,
@@ -220,7 +227,7 @@ class AdminSecurityAndApprovalTest {
                 false
         );
 
-        assertThrows(IllegalStateException.class, service::ensureConfiguredAdminProvisioned);
+        assertThrows(IllegalStateException.class, service::ensureEnvAdminProvisioned);
     }
 
     @Test

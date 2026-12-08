@@ -171,8 +171,8 @@ describe('OUTBROKER Admin Web Dashboard — Module 1', () => {
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
 
-    // Verify all 11 authenticated sidebar navigation sections exist
-    for (const item of ADMIN_NAV_ITEMS) {
+    // Verify all ADMIN authenticated sidebar navigation sections exist
+    for (const item of ADMIN_NAV_ITEMS.filter((nav) => !nav.moderatorOnly)) {
       expect(screen.getByTestId(`nav-${item.id}`)).toBeInTheDocument();
     }
 

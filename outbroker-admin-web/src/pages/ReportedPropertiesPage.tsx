@@ -27,7 +27,9 @@ export function ReportedPropertiesPage({
   onReviewProperty,
   refreshSignal,
 }: ReportedPropertiesPageProps) {
-  const { accessToken } = useAdminAuth();
+  const { accessToken, isAdmin, hasPermission } = useAdminAuth();
+  const canModifyReports = isAdmin || hasPermission('REPORTED_PROPERTIES', 'MODIFY');
+  const canInspectProperty = isAdmin || hasPermission('PROPERTY_LISTINGS', 'READ');
   const isMobile = useIsMobileViewport();
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'RESOLVED' | 'DISMISSED'>('OPEN');
   const [page, setPage] = useState(0);
@@ -240,15 +242,17 @@ export function ReportedPropertiesPage({
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onReviewProperty(r.propertyId)}
-                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-xs font-semibold text-[#18181B]"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      Inspect
-                    </button>
-                    {r.status === 'OPEN' && (
+                    {canInspectProperty && (
+                      <button
+                        type="button"
+                        onClick={() => onReviewProperty(r.propertyId)}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-xs font-semibold text-[#18181B]"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Inspect
+                      </button>
+                    )}
+                    {r.status === 'OPEN' && canModifyReports && (
                       <>
                         <button
                           type="button"
@@ -355,15 +359,17 @@ export function ReportedPropertiesPage({
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onReviewProperty(r.propertyId)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#E4E4E7] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#18181B] hover:border-[#D32F2F]"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            Inspect
-                          </button>
-                          {r.status === 'OPEN' && (
+                          {canInspectProperty && (
+                            <button
+                              type="button"
+                              onClick={() => onReviewProperty(r.propertyId)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#E4E4E7] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#18181B] hover:border-[#D32F2F]"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              Inspect
+                            </button>
+                          )}
+                          {r.status === 'OPEN' && canModifyReports && (
                             <>
                               <button
                                 type="button"

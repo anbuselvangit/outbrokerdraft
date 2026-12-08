@@ -77,7 +77,9 @@ export function PropertyReviewPage({
   onBack,
   onActionCompleted,
 }: PropertyReviewPageProps) {
-  const { accessToken, admin } = useAdminAuth();
+  const { accessToken, admin, isAdmin, isModerator, hasPermission } = useAdminAuth();
+  const canModifyProperty = isAdmin || hasPermission('PROPERTY_LISTINGS', 'MODIFY');
+  const canDeleteProperty = isAdmin || hasPermission('PROPERTY_LISTINGS', 'DELETE');
 
   const [detail, setDetail] = useState<PropertyReviewDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -460,7 +462,7 @@ export function PropertyReviewPage({
 
           {/* Primary Decision Actions */}
           <div className="flex flex-wrap items-center gap-2">
-            {!isDeleted && canStartReview && (
+            {!isDeleted && canStartReview && canModifyProperty && (
               <button
                 type="button"
                 disabled={isMutating}
@@ -472,7 +474,7 @@ export function PropertyReviewPage({
                 Start Review
               </button>
             )}
-            {!isDeleted && (
+            {!isDeleted && canModifyProperty && (
               <button
                 type="button"
                 disabled={isMutating}
@@ -484,7 +486,7 @@ export function PropertyReviewPage({
                 Assign to Me
               </button>
             )}
-            {!isDeleted && !isSuspended && (
+            {!isDeleted && !isSuspended && isAdmin && (
               <>
                 <button
                   type="button"
@@ -516,19 +518,21 @@ export function PropertyReviewPage({
                   <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                   Approve
                 </button>
-                <button
-                  type="button"
-                  disabled={isMutating}
-                  onClick={() => openPropertyModal('SUSPEND')}
-                  data-testid="action-suspend-property"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-200 disabled:opacity-60"
-                >
-                  <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                  Suspend
-                </button>
               </>
             )}
-            {!isDeleted && isSuspended && (
+            {!isDeleted && !isSuspended && canModifyProperty && (
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={() => openPropertyModal('SUSPEND')}
+                data-testid="action-suspend-property"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-200 disabled:opacity-60"
+              >
+                <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                Suspend
+              </button>
+            )}
+            {!isDeleted && isSuspended && canModifyProperty && (
               <button
                 type="button"
                 disabled={isMutating}
@@ -540,7 +544,7 @@ export function PropertyReviewPage({
                 Reactivate to Queue
               </button>
             )}
-            {!isDeleted && (
+            {!isDeleted && canDeleteProperty && (
               <button
                 type="button"
                 disabled={isMutating}
@@ -551,6 +555,14 @@ export function PropertyReviewPage({
                 <Archive className="h-3.5 w-3.5" aria-hidden="true" />
                 Archive / Soft-Delete
               </button>
+            )}
+            {isModerator && (
+              <span
+                data-testid="property-review-moderator-lock"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900"
+              >
+                Approve / Reject / Document Verification: ADMIN Only
+              </span>
             )}
           </div>
         </div>
@@ -974,36 +986,40 @@ export function PropertyReviewPage({
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       {loadingDocId === doc.id ? 'Generating...' : 'View Document'}
                     </button>
-                    <button
-                      type="button"
-                      disabled={isMutating}
-                      onClick={() => openDocumentModal(doc, 'VERIFY')}
-                      data-testid={`doc-verify-btn-${doc.id}`}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-                    >
-                      <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Verify
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isMutating}
-                      onClick={() => openDocumentModal(doc, 'REQUEST_RESUBMISSION')}
-                      data-testid={`doc-resubmit-btn-${doc.id}`}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-semibold text-orange-800 transition hover:bg-orange-100 disabled:opacity-60"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                      Request Resubmission
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isMutating}
-                      onClick={() => openDocumentModal(doc, 'REJECT')}
-                      data-testid={`doc-reject-btn-${doc.id}`}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-[#FFEBEE] px-3 py-1.5 text-xs font-semibold text-[#B71C1C] transition hover:bg-red-100 disabled:opacity-60"
-                    >
-                      <FileX2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Reject
-                    </button>
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => openDocumentModal(doc, 'VERIFY')}
+                          data-testid={`doc-verify-btn-${doc.id}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Verify
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => openDocumentModal(doc, 'REQUEST_RESUBMISSION')}
+                          data-testid={`doc-resubmit-btn-${doc.id}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-semibold text-orange-800 transition hover:bg-orange-100 disabled:opacity-60"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          Request Resubmission
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => openDocumentModal(doc, 'REJECT')}
+                          data-testid={`doc-reject-btn-${doc.id}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-[#FFEBEE] px-3 py-1.5 text-xs font-semibold text-[#B71C1C] transition hover:bg-red-100 disabled:opacity-60"
+                        >
+                          <FileX2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Reject
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>

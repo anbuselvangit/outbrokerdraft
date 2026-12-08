@@ -20,12 +20,12 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Protected Admin REST Controller for Dashboard KPIs, Property Approval Queue,
- * Property Review Workflow, Document Verification, and Permanent Approval History.
+ * Protected Admin & Dynamic Moderator REST Controller for Dashboard KPIs, Property Review Queue,
+ * Document Verification, and Permanent Approval History.
+ * Approval, rejection, change-request, and document verification remain strictly ADMIN-only.
  */
 @RestController
 @RequestMapping("/api/v1/admin")
-@PreAuthorize("hasRole('ADMIN')")
 public class AdminApprovalController {
 
     private final AdminPropertyApprovalService approvalService;
@@ -35,6 +35,7 @@ public class AdminApprovalController {
     }
 
     @GetMapping("/dashboard/summary")
+    @PreAuthorize("@perm.can(authentication, 'DASHBOARD_OVERVIEW', 'READ')")
     public ResponseEntity<ApiResponse<PropertyDtos.AdminDashboardSummaryResponse>> getDashboardSummary() {
         return ResponseEntity.ok(ApiResponse.ok(
                 "Dashboard statistics retrieved",
@@ -43,6 +44,7 @@ public class AdminApprovalController {
     }
 
     @GetMapping("/properties")
+    @PreAuthorize("@perm.can(authentication, 'PROPERTY_QUEUE', 'READ')")
     public ResponseEntity<ApiResponse<PropertyDtos.PagedResponse<PropertyDtos.ApprovalQueueItemDto>>> getApprovalQueue(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String status,
@@ -66,6 +68,7 @@ public class AdminApprovalController {
     }
 
     @GetMapping("/properties/{propertyId}")
+    @PreAuthorize("@perm.can(authentication, 'PROPERTY_QUEUE', 'READ')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> getPropertyDetail(
             @PathVariable Long propertyId
     ) {
@@ -76,33 +79,36 @@ public class AdminApprovalController {
     }
 
     @PatchMapping("/properties/{propertyId}/start-review")
+    @PreAuthorize("@perm.can(authentication, 'PROPERTY_QUEUE', 'WRITE')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> startReview(
             @PathVariable Long propertyId,
             @RequestBody(required = false) PropertyDtos.AdminDecisionRequest request,
             Authentication authentication
     ) {
-        Long adminId = (Long) authentication.getPrincipal();
+        Long actorId = (Long) authentication.getPrincipal();
         Long expectedVersion = request != null ? request.expectedVersion() : null;
         return ResponseEntity.ok(ApiResponse.ok(
                 "Property moved to UNDER_REVIEW",
-                approvalService.startReview(propertyId, adminId, expectedVersion)
+                approvalService.startReview(propertyId, actorId, expectedVersion)
         ));
     }
 
     @PatchMapping("/properties/{propertyId}/assign")
+    @PreAuthorize("@perm.can(authentication, 'PROPERTY_QUEUE', 'EDIT')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> assignAdmin(
             @PathVariable Long propertyId,
             @RequestBody(required = false) PropertyDtos.AssignAdminRequest request,
             Authentication authentication
     ) {
-        Long adminId = (Long) authentication.getPrincipal();
+        Long actorId = (Long) authentication.getPrincipal();
         return ResponseEntity.ok(ApiResponse.ok(
-                "Administrator assignment updated",
-                approvalService.assignAdmin(propertyId, adminId, request)
+                "Review assignment updated",
+                approvalService.assignAdmin(propertyId, actorId, request)
         ));
     }
 
     @PatchMapping("/properties/{propertyId}/approve")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> approveProperty(
             @PathVariable Long propertyId,
             @RequestBody(required = false) PropertyDtos.AdminDecisionRequest request,
@@ -116,6 +122,7 @@ public class AdminApprovalController {
     }
 
     @PatchMapping("/properties/{propertyId}/reject")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> rejectProperty(
             @PathVariable Long propertyId,
             @RequestBody PropertyDtos.AdminDecisionRequest request,
@@ -129,6 +136,7 @@ public class AdminApprovalController {
     }
 
     @PatchMapping("/properties/{propertyId}/request-changes")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> requestChanges(
             @PathVariable Long propertyId,
             @RequestBody PropertyDtos.AdminDecisionRequest request,
@@ -142,45 +150,49 @@ public class AdminApprovalController {
     }
 
     @PatchMapping("/properties/{propertyId}/suspend")
+    @PreAuthorize("@perm.can(authentication, 'PROPERTY_QUEUE', 'MODIFY')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> suspendProperty(
             @PathVariable Long propertyId,
             @RequestBody PropertyDtos.AdminDecisionRequest request,
             Authentication authentication
     ) {
-        Long adminId = (Long) authentication.getPrincipal();
+        Long actorId = (Long) authentication.getPrincipal();
         return ResponseEntity.ok(ApiResponse.ok(
                 "Property suspended",
-                approvalService.suspendProperty(propertyId, adminId, request)
+                approvalService.suspendProperty(propertyId, actorId, request)
         ));
     }
 
     @PatchMapping("/properties/{propertyId}/reactivate")
+    @PreAuthorize("@perm.can(authentication, 'PROPERTY_QUEUE', 'MODIFY')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> reactivateProperty(
             @PathVariable Long propertyId,
             @RequestBody(required = false) PropertyDtos.AdminDecisionRequest request,
             Authentication authentication
     ) {
-        Long adminId = (Long) authentication.getPrincipal();
+        Long actorId = (Long) authentication.getPrincipal();
         return ResponseEntity.ok(ApiResponse.ok(
                 "Property reactivated for approval review",
-                approvalService.reactivateProperty(propertyId, adminId, request)
+                approvalService.reactivateProperty(propertyId, actorId, request)
         ));
     }
 
     @DeleteMapping("/properties/{propertyId}")
+    @PreAuthorize("@perm.can(authentication, 'PROPERTY_QUEUE', 'DELETE')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyReviewDetailDto>> softDeleteProperty(
             @PathVariable Long propertyId,
             @RequestBody PropertyDtos.AdminDecisionRequest request,
             Authentication authentication
     ) {
-        Long adminId = (Long) authentication.getPrincipal();
+        Long actorId = (Long) authentication.getPrincipal();
         return ResponseEntity.ok(ApiResponse.ok(
                 "Property soft-deleted (immutable audit history preserved)",
-                approvalService.softDeleteProperty(propertyId, adminId, request)
+                approvalService.softDeleteProperty(propertyId, actorId, request)
         ));
     }
 
     @GetMapping("/properties/{propertyId}/history")
+    @PreAuthorize("@perm.can(authentication, 'PROPERTY_QUEUE', 'READ')")
     public ResponseEntity<ApiResponse<List<PropertyDtos.ApprovalHistoryEntryDto>>> getApprovalHistory(
             @PathVariable Long propertyId
     ) {
@@ -191,18 +203,20 @@ public class AdminApprovalController {
     }
 
     @GetMapping("/documents/{documentId}/access")
+    @PreAuthorize("@perm.can(authentication, 'PROPERTY_QUEUE', 'READ')")
     public ResponseEntity<ApiResponse<PropertyDtos.SignedDocumentAccessDto>> getDocumentAccess(
             @PathVariable Long documentId,
             Authentication authentication
     ) {
-        Long adminId = (Long) authentication.getPrincipal();
+        Long actorId = (Long) authentication.getPrincipal();
         return ResponseEntity.ok(ApiResponse.ok(
                 "Short-lived signed document access generated",
-                approvalService.generateSignedDocumentAccess(documentId, adminId)
+                approvalService.generateSignedDocumentAccess(documentId, actorId)
         ));
     }
 
     @PatchMapping("/documents/{documentId}/verify")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyDocumentDto>> verifyDocument(
             @PathVariable Long documentId,
             @RequestBody(required = false) PropertyDtos.DocumentDecisionRequest request,
@@ -216,6 +230,7 @@ public class AdminApprovalController {
     }
 
     @PatchMapping("/documents/{documentId}/reject")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyDocumentDto>> rejectDocument(
             @PathVariable Long documentId,
             @RequestBody PropertyDtos.DocumentDecisionRequest request,
@@ -229,6 +244,7 @@ public class AdminApprovalController {
     }
 
     @PatchMapping("/documents/{documentId}/request-resubmission")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<PropertyDtos.PropertyDocumentDto>> requestDocumentResubmission(
             @PathVariable Long documentId,
             @RequestBody PropertyDtos.DocumentDecisionRequest request,

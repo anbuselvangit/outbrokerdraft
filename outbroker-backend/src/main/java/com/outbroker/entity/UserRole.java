@@ -13,10 +13,15 @@ public enum UserRole {
     OWNER,
     SELLER,
     BROKER,
+    MODERATOR,
     ADMIN;
 
     public boolean isCustomerRole() {
-        return this != ADMIN;
+        return this != ADMIN && this != MODERATOR;
+    }
+
+    public boolean isAdminPortalRole() {
+        return this == ADMIN || this == MODERATOR;
     }
 
     public boolean canSubmitProperties() {

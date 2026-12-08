@@ -230,25 +230,33 @@ public class PhotoVerificationService {
             challengeRepository.saveAndFlush(challenge);
         }
 
-        // 2. Read & validate JPEG bytes (magic bytes FF D8 FF + max size + server-side SHA-256)
+        // 2. Read & validate JPEG bytes (max size -> 413 REJECTED_PHOTO_TOO_LARGE; magic bytes FF D8 FF -> 415 REJECTED_INVALID_IMAGE)
         byte[] jpegBytes = null;
         String sha256 = null;
         String fileError = null;
+        String fileErrorCode = "REJECTED_INVALID_IMAGE";
 
         if (photoFile == null || photoFile.isEmpty()) {
             fileError = "A live JPEG photograph is required.";
+            fileErrorCode = "REJECTED_INVALID_IMAGE";
         } else if (photoFile.getSize() > maxPhotoBytes) {
             fileError = String.format(Locale.US, "Photo exceeds maximum allowed size (%.1f MB).", maxPhotoBytes / (1024.0 * 1024.0));
+            fileErrorCode = "REJECTED_PHOTO_TOO_LARGE";
         } else {
             try {
                 jpegBytes = photoFile.getBytes();
-                if (!hasValidJpegMagicBytes(jpegBytes)) {
+                if (jpegBytes.length > maxPhotoBytes) {
+                    fileError = String.format(Locale.US, "Photo exceeds maximum allowed size (%.1f MB).", maxPhotoBytes / (1024.0 * 1024.0));
+                    fileErrorCode = "REJECTED_PHOTO_TOO_LARGE";
+                } else if (!hasValidJpegMagicBytes(jpegBytes)) {
                     fileError = "Uploaded file is not a valid JPEG image (invalid magic bytes).";
+                    fileErrorCode = "REJECTED_INVALID_IMAGE";
                 } else {
                     sha256 = computeSha256Hex(jpegBytes);
                 }
             } catch (IOException e) {
                 fileError = "Unable to read uploaded photograph bytes.";
+                fileErrorCode = "REJECTED_INVALID_IMAGE";
             }
         }
 
@@ -257,9 +265,9 @@ public class PhotoVerificationService {
                     ? geofenceValidationService.haversineMeters(property.getLatitude(), property.getLongitude(), capturedLat, capturedLng)
                     : null;
             saveGpsAttemptLog(property, owner.getId(), capturedLat, capturedLng, dist, radius,
-                    accuracyMeters, maxAccuracy, isMockLocation, "REJECTED_INVALID_IMAGE", fileError);
+                    accuracyMeters, maxAccuracy, isMockLocation, fileErrorCode, fileError);
             return new VerificationDtos.VerificationUploadResult(
-                    false, null, "REJECTED", "REJECTED_INVALID_IMAGE",
+                    false, null, "REJECTED", fileErrorCode,
                     dist, accuracyMeters != null ? accuracyMeters.floatValue() : null,
                     radius, maxAccuracy, fileError
             );
@@ -415,7 +423,7 @@ public class PhotoVerificationService {
         );
     }
 
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("@perm.can(authentication, 'VERIFICATION_REVIEW', 'READ')")
     @Transactional(readOnly = true)
     public List<VerificationDtos.AdminVerificationSubmissionDto> listSubmissionsForAdmin(String statusFilter) {
         List<VerificationSubmission> submissions;
@@ -427,27 +435,31 @@ public class PhotoVerificationService {
         return submissions.stream().map(this::toAdminDto).toList();
     }
 
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("@perm.can(authentication, 'VERIFICATION_REVIEW', 'READ')")
     @Transactional(readOnly = true)
     public VerificationDtos.AdminVerificationSubmissionDto getSubmissionDetailForAdmin(Long submissionId) {
         VerificationSubmission submission = requireSubmission(submissionId);
         return toAdminDto(submission);
     }
 
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("@perm.can(authentication, 'VERIFICATION_REVIEW', 'READ')")
     @Transactional
-    public byte[] loadSubmissionPhotoForAdmin(Long submissionId, Long adminId) {
-        User admin = requireActiveAdmin(adminId);
+    public byte[] loadSubmissionPhotoForAdmin(Long submissionId, Long actorId) {
+        User actor = requireActivePortalActor(actorId);
         VerificationSubmission submission = requireSubmission(submissionId);
         byte[] bytes = storageService.loadPrivateJpeg(submission.getStorageKey());
+
+        boolean isModerator = "MODERATOR".equalsIgnoreCase(actor.getRole());
+        String auditAction = isModerator ? "MODERATOR_PHOTO_VIEWED" : "ADMIN_PHOTO_VIEWED";
+        String roleLabel = isModerator ? "Moderator" : "Administrator";
 
         recordAudit(
                 submission.getId(),
                 submission.getPropertyId(),
-                admin.getId(),
-                admin.getRole(),
-                "ADMIN_PHOTO_VIEWED",
-                "Administrator " + admin.getEmail() + " streamed private verification photo for submission #" + submission.getId()
+                actor.getId(),
+                actor.getRole(),
+                auditAction,
+                roleLabel + " " + actor.getEmail() + " streamed private verification photo for submission #" + submission.getId()
         );
         return bytes;
     }
@@ -738,6 +750,16 @@ public class PhotoVerificationService {
             throw new ApiExceptions.ForbiddenOperationException("Single designated ADMIN authorization is required.");
         }
         return admin;
+    }
+
+    private User requireActivePortalActor(Long actorId) {
+        User actor = userRepository.findById(actorId)
+                .orElseThrow(() -> new ApiExceptions.ForbiddenOperationException("Portal account not found."));
+        boolean portalRole = "ADMIN".equalsIgnoreCase(actor.getRole()) || "MODERATOR".equalsIgnoreCase(actor.getRole());
+        if (!portalRole || !"ACTIVE".equalsIgnoreCase(actor.getStatus())) {
+            throw new ApiExceptions.ForbiddenOperationException("Active ADMIN or authorized MODERATOR account is required.");
+        }
+        return actor;
     }
 
     private Property requireProperty(Long propertyId) {

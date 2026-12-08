@@ -29,6 +29,8 @@ export interface AdminProfile {
   city: string;
   mustChangePassword?: boolean;
   createdAt?: string;
+  permissionVersion?: number;
+  effectivePermissions?: EffectiveModulePermission[];
 }
 
 export interface ChangeAdminPasswordPayload {
@@ -60,6 +62,9 @@ export interface InitialAdminSetupPayload {
 export type AdminSectionId =
   | 'dashboard'
   | 'users'
+  | 'moderators'
+  | 'permission_requests'
+  | 'my_permission_requests'
   | 'properties'
   | 'approval_verification'
   | 'live_verifications'
@@ -71,7 +76,32 @@ export type AdminSectionId =
   | 'activity_logs'
   | 'settings';
 
-export type CanonicalUserRole = 'TENANT' | 'BUYER' | 'OWNER' | 'SELLER' | 'BROKER' | 'ADMIN';
+export type CanonicalUserRole =
+  | 'TENANT'
+  | 'BUYER'
+  | 'OWNER'
+  | 'SELLER'
+  | 'BROKER'
+  | 'MODERATOR'
+  | 'ADMIN';
+
+export type PermissionModuleKey =
+  | 'VERIFICATION_REVIEW'
+  | 'PROPERTY_LISTINGS'
+  | 'REPORTED_PROPERTIES'
+  | 'ANALYTICS'
+  | 'ACTIVITY_LOGS'
+  | 'USER_MANAGEMENT'
+  | 'MODERATOR_MANAGEMENT'
+  | 'SYSTEM_SETTINGS';
+
+export type PermissionOperation =
+  | 'READ'
+  | 'WRITE'
+  | 'CREATE'
+  | 'EDIT'
+  | 'MODIFY'
+  | 'DELETE';
 
 export type ApprovalStatusFilter =
   | 'ALL'
@@ -398,3 +428,144 @@ export interface AdminVerificationSubmission {
   photoStreamPath: string;
   auditHistory: VerificationAuditEntry[];
 }
+
+export interface PermissionModuleItem {
+  moduleKey: PermissionModuleKey | string;
+  displayName: string;
+  description: string;
+  allowModeratorGrant: boolean;
+  supportsRead: boolean;
+  supportsWrite: boolean;
+  supportsCreate: boolean;
+  supportsEdit: boolean;
+  supportsModify: boolean;
+  supportsDelete: boolean;
+  approvalRestrictedToAdmin: boolean;
+}
+
+export interface EffectiveModulePermission {
+  moduleKey: PermissionModuleKey | string;
+  displayName: string;
+  canRead: boolean;
+  canWrite: boolean;
+  canCreate: boolean;
+  canEdit: boolean;
+  canModify: boolean;
+  canDelete: boolean;
+  expiresAt?: string | null;
+  grantedAt?: string | null;
+  grantReason?: string | null;
+}
+
+export interface ModeratorSummary {
+  id: number;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: string;
+  status: string;
+  city: string;
+  permissionVersion: number;
+  mustChangePassword: boolean;
+  createdAt: string;
+  updatedAt: string;
+  activeModuleCount: number;
+  pendingRequestCount: number;
+  permissions: EffectiveModulePermission[];
+}
+
+export interface ModeratorDetail {
+  id: number;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: string;
+  status: string;
+  city: string;
+  permissionVersion: number;
+  mustChangePassword: boolean;
+  createdAt: string;
+  updatedAt: string;
+  permissions: EffectiveModulePermission[];
+  recentRequests: PermissionRequestItem[];
+  recentAuditLogs: PermissionAuditEntry[];
+}
+
+export interface PermissionRequestItem {
+  id: number;
+  moderatorId: number;
+  moderatorName: string;
+  moderatorEmail: string;
+  moduleKey: PermissionModuleKey | string;
+  moduleDisplayName: string;
+  requestedOperation: PermissionOperation | string;
+  approvedOperation?: PermissionOperation | string | null;
+  reason: string;
+  requestedDurationHours?: number | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'EXPIRED' | 'REVOKED' | string;
+  reviewedByAdminId?: number | null;
+  reviewedByAdminEmail?: string | null;
+  reviewedAt?: string | null;
+  decisionReason?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PermissionAuditEntry {
+  id: number;
+  moderatorId: number;
+  moderatorEmail: string;
+  actorUserId?: number | null;
+  actorEmail?: string | null;
+  actorRole: string;
+  moduleKey?: string | null;
+  actionType: string;
+  beforeStateJson?: string | null;
+  afterStateJson?: string | null;
+  reason?: string | null;
+  createdAt: string;
+}
+
+export interface MyEffectivePermissionsResponse {
+  userId: number;
+  role: string;
+  permissionVersion: number;
+  permissions: EffectiveModulePermission[];
+  availableModules: PermissionModuleItem[];
+}
+
+export interface CreateModeratorPayload {
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  city?: string;
+  initialReadModules?: string[];
+  reason?: string;
+}
+
+export interface UpdateModeratorPermissionPayload {
+  canRead: boolean;
+  canWrite: boolean;
+  canCreate: boolean;
+  canEdit: boolean;
+  canModify: boolean;
+  canDelete: boolean;
+  durationHours?: number | null;
+  reason?: string;
+}
+
+export interface SubmitPermissionRequestPayload {
+  moduleKey: string;
+  requestedOperation: PermissionOperation;
+  reason: string;
+  requestedDurationHours?: number | null;
+}
+
+export interface ApprovePermissionRequestPayload {
+  grantedOperation?: PermissionOperation | null;
+  durationHours?: number | null;
+  decisionReason?: string;
+}
+

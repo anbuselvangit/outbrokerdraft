@@ -8,13 +8,17 @@ import React, {
   useState,
 } from 'react';
 import { adminAuthApi } from '../services/adminAuthApi';
+import { adminModeratorApi } from '../services/adminModeratorApi';
 import { ApiClientError, configureApiAuthHandlers } from '../services/apiClient';
 import type {
   AdminLoginPayload,
   AdminProfile,
   AdminSessionResponse,
+  EffectiveModulePermission,
   HealthPayload,
   InitialAdminSetupPayload,
+  PermissionModuleKey,
+  PermissionOperation,
   SetupStatusResponse,
 } from '../types/admin';
 import { computeProactiveRefreshDelayMs } from '../utils/jwtExpiry';
@@ -23,6 +27,11 @@ interface AdminAuthContextValue {
   admin: AdminProfile | null;
   accessToken: string | null;
   isAuthenticated: boolean;
+  isAdmin: boolean;
+  isModerator: boolean;
+  effectivePermissions: EffectiveModulePermission[];
+  hasPermission: (moduleKey: PermissionModuleKey | string, operation: PermissionOperation) => boolean;
+  refreshPermissions: () => Promise<EffectiveModulePermission[]>;
   isBootstrapping: boolean;
   /** Monotonically incremented whenever a session ends so authenticated React trees unmount cleanly. */
   sessionKey: number;
@@ -41,29 +50,62 @@ interface AdminAuthContextValue {
 
 const AdminAuthContext = createContext<AdminAuthContextValue | null>(null);
 
-function assertAdminSession(session: AdminSessionResponse): void {
-  if (!session.accessToken || session.admin.role.toUpperCase() !== 'ADMIN') {
+function isPortalRole(role?: string | null): boolean {
+  const normalized = (role ?? '').toUpperCase();
+  return normalized === 'ADMIN' || normalized === 'MODERATOR';
+}
+
+function assertPortalSession(session: AdminSessionResponse): void {
+  if (!session.accessToken || !isPortalRole(session.admin?.role)) {
     throw new ApiClientError(
-      'Access denied: Server response does not carry an active ADMIN session.',
+      'Access denied: Server response does not carry an active ADMIN or MODERATOR session.',
       403
     );
   }
 }
 
+function isPermissionRowActive(perm: EffectiveModulePermission): boolean {
+  if (!perm.expiresAt) return true;
+  const expiryMs = Date.parse(perm.expiresAt);
+  return Number.isNaN(expiryMs) ? true : expiryMs > Date.now();
+}
+
+function matchOperation(perm: EffectiveModulePermission, operation: PermissionOperation): boolean {
+  switch (operation) {
+    case 'READ':
+      return perm.canRead;
+    case 'WRITE':
+      return perm.canWrite;
+    case 'CREATE':
+      return perm.canCreate;
+    case 'EDIT':
+      return perm.canEdit;
+    case 'MODIFY':
+      return perm.canModify;
+    case 'DELETE':
+      return perm.canDelete;
+    default:
+      return false;
+  }
+}
+
 /**
- * Holds Admin Bearer & refresh tokens strictly in React memory (never persisted to localStorage,
- * sessionStorage, IndexedDB, or Cache Storage).
+ * Holds Admin/Moderator Bearer & refresh tokens strictly in React memory (never persisted to
+ * localStorage, sessionStorage, IndexedDB, or Cache Storage).
  *
  * Security guarantees:
+ *  - Role & effective permissions always come from live backend responses (never hardcoded).
  *  - Proactive refresh scheduled 60s before JWT `exp`.
  *  - Single-flight reactive refresh on HTTP 401 with at most one retry.
- *  - Immediate in-memory wipe + authenticated React subtree teardown on logout, unrecoverable 401, or 403.
- *  - Session epoch guard prevents late in-flight refresh responses from reviving a revoked session.
+ *  - Immediate in-memory wipe on logout, unrecoverable 401, or ADMIN-level 403.
+ *  - On MODERATOR HTTP 403 (e.g. dynamically revoked or expired module permission),
+ *    immediately re-syncs live effective permissions from PostgreSQL; wipes session if account is inactive.
  */
 export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   const [admin, setAdmin] = useState<AdminProfile | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState<string | null>(null);
+  const [effectivePermissions, setEffectivePermissions] = useState<EffectiveModulePermission[]>([]);
   const [sessionKey, setSessionKey] = useState(0);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [setupStatus, setSetupStatus] = useState<SetupStatusResponse | null>(null);
@@ -73,6 +115,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
 
   const accessTokenRef = useRef<string | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
+  const roleRef = useRef<string | null>(null);
   const sessionEpochRef = useRef<number>(0);
   const refreshInFlightRef = useRef<Promise<string | null> | null>(null);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -120,9 +163,11 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       lastProactiveTokenRef.current = null;
       accessTokenRef.current = null;
       refreshTokenRef.current = null;
+      roleRef.current = null;
       setAdmin(null);
       setAccessToken(null);
       setRefreshToken(null);
+      setEffectivePermissions([]);
       setSessionKey((prev) => prev + 1);
       if (notice !== undefined) {
         setSessionNotice(notice);
@@ -131,23 +176,59 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     [clearRefreshTimer]
   );
 
-  const applySession = useCallback(
-    (session: AdminSessionResponse) => {
-      assertAdminSession(session);
-      accessTokenRef.current = session.accessToken;
-      refreshTokenRef.current = session.refreshToken;
-      setAdmin(session.admin);
-      setAccessToken(session.accessToken);
-      setRefreshToken(session.refreshToken);
-      setSessionNotice(null);
-      setSetupStatus((prev) => ({
-        setupRequired: false,
-        envManaged: prev?.envManaged ?? false,
-        message: 'Administrator portal active.',
-      }));
-    },
-    []
-  );
+  const applySession = useCallback((session: AdminSessionResponse) => {
+    assertPortalSession(session);
+    accessTokenRef.current = session.accessToken;
+    refreshTokenRef.current = session.refreshToken;
+    roleRef.current = session.admin.role.toUpperCase();
+    setAdmin(session.admin);
+    setAccessToken(session.accessToken);
+    setRefreshToken(session.refreshToken);
+    setEffectivePermissions(session.admin.effectivePermissions ?? []);
+    setSessionNotice(null);
+    setSetupStatus((prev) => ({
+      setupRequired: false,
+      envManaged: prev?.envManaged ?? false,
+      message: 'Administrator portal active.',
+    }));
+  }, []);
+
+  const refreshProfile = useCallback(async (): Promise<AdminProfile> => {
+    const token = accessTokenRef.current;
+    if (!token) {
+      throw new ApiClientError('No active administrator session.', 401);
+    }
+    const profile = await adminAuthApi.getProfile(token);
+    if (!isPortalRole(profile.role)) {
+      clearSession('Portal privileges are no longer valid.');
+      throw new ApiClientError('Portal privileges are no longer valid.', 403);
+    }
+    roleRef.current = profile.role.toUpperCase();
+    setAdmin(profile);
+    if (profile.effectivePermissions) {
+      setEffectivePermissions(profile.effectivePermissions);
+    }
+    return profile;
+  }, [clearSession]);
+
+  const refreshPermissions = useCallback(async (): Promise<EffectiveModulePermission[]> => {
+    const token = accessTokenRef.current;
+    if (!token) {
+      return [];
+    }
+    const res = await adminModeratorApi.getMyPermissions(token);
+    setEffectivePermissions(res.permissions ?? []);
+    setAdmin((prev) =>
+      prev
+        ? {
+            ...prev,
+            permissionVersion: res.permissionVersion,
+            effectivePermissions: res.permissions ?? [],
+          }
+        : prev
+    );
+    return res.permissions ?? [];
+  }, []);
 
   const tryRefreshSession = useCallback(async (): Promise<string | null> => {
     const activeRefreshToken = refreshTokenRef.current;
@@ -165,7 +246,6 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     refreshPromise = (async (): Promise<string | null> => {
       try {
         const rotated = await adminAuthApi.refresh(activeRefreshToken);
-        // Reject stale responses if the admin logged out or suffered a 401/403 wipe mid-flight.
         if (sessionEpochRef.current !== requestEpoch) {
           return null;
         }
@@ -174,7 +254,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         if (sessionEpochRef.current === requestEpoch) {
           clearSession(
-            'Your administrator session expired or was revoked. All sensitive data has been cleared. Please sign in again.'
+            'Your session expired or was revoked. All sensitive data has been cleared. Please sign in again.'
           );
         }
         return null;
@@ -189,7 +269,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     return refreshPromise;
   }, [applySession, clearSession]);
 
-  // Register global 401 single-flight refresh & 401/403 immediate wipe hooks with apiClient.
+  // Register global 401 single-flight refresh & 401/403 failure hooks with apiClient.
   useEffect(() => {
     configureApiAuthHandlers({
       onTryRefresh: tryRefreshSession,
@@ -197,19 +277,33 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
         if (!accessTokenRef.current) {
           return;
         }
+        if (status === 403 && roleRef.current === 'MODERATOR') {
+          // For moderators, a 403 usually indicates a module permission was revoked or expired.
+          // Sync live permissions immediately; only clear session if the account itself is deactivated.
+          setSessionNotice(
+            message ||
+              'Permission denied (HTTP 403). Your active module permissions have been refreshed from the server.'
+          );
+          void refreshPermissions().catch(() => {
+            clearSession(
+              'Your moderator session is no longer active. Please contact the Administrator.'
+            );
+          });
+          return;
+        }
         const notice =
           status === 403
             ? message ||
-              'Access denied (HTTP 403). Administrator authorization failed and in-memory data has been cleared.'
+              'Access denied (HTTP 403). Authorization failed and in-memory data has been cleared.'
             : message ||
-              'Your administrator session expired (HTTP 401). Please sign in again.';
+              'Your session expired (HTTP 401). Please sign in again.';
         clearSession(notice);
       },
     });
     return () => {
       configureApiAuthHandlers(null);
     };
-  }, [tryRefreshSession, clearSession]);
+  }, [tryRefreshSession, clearSession, refreshPermissions]);
 
   // Proactive JWT `exp` expiry scheduler (refreshes 60 seconds prior to access token expiration).
   useEffect(() => {
@@ -275,24 +369,9 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     [applySession]
   );
 
-  const refreshProfile = useCallback(async (): Promise<AdminProfile> => {
-    const token = accessTokenRef.current;
-    if (!token) {
-      throw new ApiClientError('No active administrator session.', 401);
-    }
-    const profile = await adminAuthApi.getProfile(token);
-    if (profile.role.toUpperCase() !== 'ADMIN') {
-      clearSession('Administrator privileges are no longer valid.');
-      throw new ApiClientError('Administrator privileges are no longer valid.', 403);
-    }
-    setAdmin(profile);
-    return profile;
-  }, [clearSession]);
-
   const logout = useCallback(async () => {
     const tokenToRevoke = accessTokenRef.current;
     const refreshToRevoke = refreshTokenRef.current;
-    // Clear in-memory state immediately before awaiting backend revocation so sensitive screens unmount at once.
     clearSession('You have been signed out of OUTBROKER ADMIN.');
     if (tokenToRevoke) {
       try {
@@ -303,11 +382,31 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [clearSession]);
 
+  const isAdmin = Boolean(admin && accessToken && admin.role.toUpperCase() === 'ADMIN');
+  const isModerator = Boolean(admin && accessToken && admin.role.toUpperCase() === 'MODERATOR');
+
+  const hasPermission = useCallback(
+    (moduleKey: PermissionModuleKey | string, operation: PermissionOperation): boolean => {
+      if (isAdmin) return true;
+      if (!isModerator) return false;
+      const target = moduleKey.toUpperCase();
+      const row = effectivePermissions.find((p) => p.moduleKey.toUpperCase() === target);
+      if (!row || !isPermissionRowActive(row)) return false;
+      return matchOperation(row, operation);
+    },
+    [isAdmin, isModerator, effectivePermissions]
+  );
+
   const value = useMemo<AdminAuthContextValue>(
     () => ({
       admin,
       accessToken,
-      isAuthenticated: Boolean(admin && accessToken && admin.role.toUpperCase() === 'ADMIN'),
+      isAuthenticated: isAdmin || isModerator,
+      isAdmin,
+      isModerator,
+      effectivePermissions,
+      hasPermission,
+      refreshPermissions,
       isBootstrapping,
       sessionKey,
       sessionNotice,
@@ -325,6 +424,11 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     [
       admin,
       accessToken,
+      isAdmin,
+      isModerator,
+      effectivePermissions,
+      hasPermission,
+      refreshPermissions,
       isBootstrapping,
       sessionKey,
       sessionNotice,

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -8,12 +8,15 @@ import {
   Clock,
   FileCheck2,
   Flag,
+  Inbox,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   MoreHorizontal,
   Settings,
   ShieldCheck,
+  UserCog,
   Users,
   X,
   XCircle,
@@ -26,6 +29,9 @@ import { PwaStatusBanners } from './PwaStatusBanners';
 const SECTION_ICONS: Record<AdminSectionId, React.ComponentType<{ className?: string }>> = {
   dashboard: LayoutDashboard,
   users: Users,
+  moderators: UserCog,
+  permission_requests: Inbox,
+  my_permission_requests: KeyRound,
   properties: Building2,
   approval_verification: FileCheck2,
   live_verifications: Camera,
@@ -54,12 +60,28 @@ interface AdminLayoutProps {
 }
 
 export function AdminLayout({ activeSection, onSelectSection, children }: AdminLayoutProps) {
-  const { admin, backendHealth, logout } = useAdminAuth();
+  const { admin, isAdmin, isModerator, hasPermission, backendHealth, logout } = useAdminAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
-  const currentNav = ADMIN_NAV_ITEMS.find((item) => item.id === activeSection) ?? ADMIN_NAV_ITEMS[0];
+  const visibleNavItems = useMemo(() => {
+    return ADMIN_NAV_ITEMS.filter((item) => {
+      if (item.adminOnly) return isAdmin;
+      if (item.moderatorOnly) return isModerator;
+      if (isAdmin) return true;
+      if (item.requiredModule) {
+        return hasPermission(item.requiredModule, 'READ');
+      }
+      return false;
+    });
+  }, [isAdmin, isModerator, hasPermission]);
+
+  const currentNav =
+    visibleNavItems.find((item) => item.id === activeSection) ??
+    ADMIN_NAV_ITEMS.find((item) => item.id === activeSection) ??
+    visibleNavItems[0] ??
+    ADMIN_NAV_ITEMS[0];
 
   const handleNavClick = (id: AdminSectionId) => {
     onSelectSection(id);
@@ -79,8 +101,13 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
   const isQueueActive = QUEUE_SECTION_IDS.has(activeSection);
   const isMoreSectionActive =
     activeSection === 'users' ||
+    activeSection === 'moderators' ||
+    activeSection === 'permission_requests' ||
     activeSection === 'analytics' ||
     activeSection === 'activity_logs';
+
+  const portalLabel = isAdmin ? 'OUTBROKER ADMIN' : 'OUTBROKER MODERATOR';
+  const roleBadgeLabel = isAdmin ? 'ADMIN' : 'MODERATOR';
 
   const renderSidebarContent = () => (
     <div className="flex h-full flex-col bg-white safe-area-pt safe-area-pb">
@@ -95,7 +122,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
               OUT<span className="text-[#D32F2F]">BROKER</span>
             </div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-[#D32F2F]">
-              OUTBROKER ADMIN
+              {portalLabel}
             </div>
           </div>
         </div>
@@ -109,10 +136,11 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
         </button>
       </div>
 
-      {/* Grouped Navigation Items */}
+      {/* Grouped Dynamic Navigation Items */}
       <nav aria-label="Admin sections" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
         {NAV_GROUPS.map((group) => {
-          const items = ADMIN_NAV_ITEMS.filter((item) => item.group === group);
+          const items = visibleNavItems.filter((item) => item.group === group);
+          if (items.length === 0) return null;
           return (
             <div key={group}>
               <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
@@ -158,18 +186,23 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
         })}
       </nav>
 
-      {/* Bottom Admin Identity */}
+      {/* Bottom Portal Identity */}
       <div className="border-t border-[#E4E4E7] p-3">
         <div className="rounded-xl bg-[#F8F9FA] p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-[#18181B]">
-                {admin?.fullName ?? 'Administrator'}
+                {admin?.fullName ?? (isAdmin ? 'Administrator' : 'Moderator')}
               </p>
               <p className="truncate text-xs text-[#52525B]">{admin?.email ?? ''}</p>
             </div>
-            <span className="shrink-0 rounded-full bg-[#D32F2F] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-              ADMIN
+            <span
+              data-testid="sidebar-role-badge"
+              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase text-white ${
+                isAdmin ? 'bg-[#D32F2F]' : 'bg-[#18181B]'
+              }`}
+            >
+              {roleBadgeLabel}
             </span>
           </div>
           <button
@@ -193,13 +226,13 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
         {renderSidebarContent()}
       </aside>
 
-      {/* Mobile Slide-Over Drawer (Full 11 Modules) */}
+      {/* Mobile Slide-Over Drawer */}
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-40 flex lg:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label="All administrator modules"
+          aria-label="Authorized portal modules"
           data-testid="mobile-nav-drawer"
         >
           <div
@@ -227,7 +260,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
             </button>
             <div className="min-w-0">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#D32F2F] lg:hidden">
-                OUTBROKER ADMIN
+                {portalLabel}
               </p>
               <h1 className="truncate text-base font-bold text-[#18181B] sm:text-lg">
                 {currentNav.label}
@@ -268,86 +301,137 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 pb-24 sm:p-6 lg:pb-6">{children}</main>
       </div>
 
-      {/* Fixed 5-Item Mobile Bottom Navigation Bar (< 1024px) */}
+      {/* Fixed Mobile Bottom Navigation Bar (< 1024px) */}
       <nav
         aria-label="Mobile primary navigation"
         data-testid="mobile-bottom-nav"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E4E4E7] bg-white/95 backdrop-blur-sm safe-area-pb lg:hidden"
       >
-        <div className="grid grid-cols-5">
-          <button
-            type="button"
-            onClick={() => handleNavClick('dashboard')}
-            data-testid="bottom-nav-dashboard"
-            aria-current={activeSection === 'dashboard' ? 'page' : undefined}
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
-              activeSection === 'dashboard'
-                ? 'text-[#D32F2F]'
-                : 'text-[#52525B] hover:text-[#18181B]'
-            }`}
-          >
-            <LayoutDashboard className="h-5 w-5" aria-hidden="true" />
-            <span>Overview</span>
-          </button>
+        {isAdmin ? (
+          <div className="grid grid-cols-5">
+            <button
+              type="button"
+              onClick={() => handleNavClick('dashboard')}
+              data-testid="bottom-nav-dashboard"
+              aria-current={activeSection === 'dashboard' ? 'page' : undefined}
+              className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+                activeSection === 'dashboard'
+                  ? 'text-[#D32F2F]'
+                  : 'text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <LayoutDashboard className="h-5 w-5" aria-hidden="true" />
+              <span>Overview</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => handleNavClick('approval_verification')}
-            data-testid="bottom-nav-queue"
-            aria-current={isQueueActive ? 'page' : undefined}
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
-              isQueueActive ? 'text-[#D32F2F]' : 'text-[#52525B] hover:text-[#18181B]'
-            }`}
-          >
-            <FileCheck2 className="h-5 w-5" aria-hidden="true" />
-            <span>Queue</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => handleNavClick('approval_verification')}
+              data-testid="bottom-nav-queue"
+              aria-current={isQueueActive ? 'page' : undefined}
+              className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+                isQueueActive ? 'text-[#D32F2F]' : 'text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <FileCheck2 className="h-5 w-5" aria-hidden="true" />
+              <span>Queue</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => handleNavClick('reported_properties')}
-            data-testid="bottom-nav-reports"
-            aria-current={activeSection === 'reported_properties' ? 'page' : undefined}
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
-              activeSection === 'reported_properties'
-                ? 'text-[#D32F2F]'
-                : 'text-[#52525B] hover:text-[#18181B]'
-            }`}
-          >
-            <Flag className="h-5 w-5" aria-hidden="true" />
-            <span>Reports</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => handleNavClick('reported_properties')}
+              data-testid="bottom-nav-reports"
+              aria-current={activeSection === 'reported_properties' ? 'page' : undefined}
+              className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+                activeSection === 'reported_properties'
+                  ? 'text-[#D32F2F]'
+                  : 'text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <Flag className="h-5 w-5" aria-hidden="true" />
+              <span>Reports</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => handleNavClick('settings')}
-            data-testid="bottom-nav-settings"
-            aria-current={activeSection === 'settings' ? 'page' : undefined}
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
-              activeSection === 'settings'
-                ? 'text-[#D32F2F]'
-                : 'text-[#52525B] hover:text-[#18181B]'
-            }`}
-          >
-            <Settings className="h-5 w-5" aria-hidden="true" />
-            <span>Settings</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => handleNavClick('settings')}
+              data-testid="bottom-nav-settings"
+              aria-current={activeSection === 'settings' ? 'page' : undefined}
+              className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+                activeSection === 'settings'
+                  ? 'text-[#D32F2F]'
+                  : 'text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <Settings className="h-5 w-5" aria-hidden="true" />
+              <span>Settings</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            data-testid="bottom-nav-more"
-            aria-expanded={mobileMenuOpen}
-            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
-              mobileMenuOpen || isMoreSectionActive
-                ? 'text-[#D32F2F]'
-                : 'text-[#52525B] hover:text-[#18181B]'
-            }`}
-          >
-            <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
-            <span>More</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              data-testid="bottom-nav-more"
+              aria-expanded={mobileMenuOpen}
+              className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+                mobileMenuOpen || isMoreSectionActive
+                  ? 'text-[#D32F2F]'
+                  : 'text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+              <span>More</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3">
+            <button
+              type="button"
+              onClick={() => handleNavClick('my_permission_requests')}
+              data-testid="bottom-nav-my-requests"
+              aria-current={activeSection === 'my_permission_requests' ? 'page' : undefined}
+              className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+                activeSection === 'my_permission_requests'
+                  ? 'text-[#D32F2F]'
+                  : 'text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <KeyRound className="h-5 w-5" aria-hidden="true" />
+              <span>Permissions</span>
+            </button>
+
+            {hasPermission('VERIFICATION_REVIEW', 'READ') ? (
+              <button
+                type="button"
+                onClick={() => handleNavClick('live_verifications')}
+                data-testid="bottom-nav-verifications"
+                aria-current={activeSection === 'live_verifications' ? 'page' : undefined}
+                className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+                  activeSection === 'live_verifications'
+                    ? 'text-[#D32F2F]'
+                    : 'text-[#52525B] hover:text-[#18181B]'
+                }`}
+              >
+                <Camera className="h-5 w-5" aria-hidden="true" />
+                <span>Verify</span>
+              </button>
+            ) : (
+              <div />
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              data-testid="bottom-nav-more"
+              aria-expanded={mobileMenuOpen}
+              className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
+                mobileMenuOpen ? 'text-[#D32F2F]' : 'text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+              <span>Modules</span>
+            </button>
+          </div>
+        )}
       </nav>
 
       {/* Sign Out Confirmation Modal */}
@@ -360,7 +444,7 @@ export function AdminLayout({ activeSection, onSelectSection, children }: AdminL
         >
           <div className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[#E4E4E7] bg-white p-6 shadow-xl">
             <h2 id="logout-modal-title" className="text-lg font-bold text-[#18181B]">
-              Sign Out of Admin Console?
+              Sign Out of {isAdmin ? 'Admin Console' : 'Moderator Portal'}?
             </h2>
             <p className="mt-2 text-sm text-[#52525B]">
               Your in-memory access token will be cleared and your active refresh token will be revoked on the Spring Boot backend.

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { AdminLayout } from './components/AdminLayout';
 import { PwaStatusBanners } from './components/PwaStatusBanners';
+import { ADMIN_NAV_ITEMS } from './config/navigation';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
 import { AdminOperationGuardProvider } from './context/AdminOperationGuardContext';
 import { ActivityLogsPage } from './pages/ActivityLogsPage';
@@ -9,6 +10,9 @@ import { AdminDashboardOverview } from './pages/AdminDashboardOverview';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { AdminSetupPage } from './pages/AdminSetupPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
+import { ModeratorManagementPage } from './pages/ModeratorManagementPage';
+import { MyPermissionRequestsPage } from './pages/MyPermissionRequestsPage';
+import { PermissionRequestsPage } from './pages/PermissionRequestsPage';
 import { PropertyApprovalQueuePage } from './pages/PropertyApprovalQueuePage';
 import { PropertyReviewPage } from './pages/PropertyReviewPage';
 import { ReportedPropertiesPage } from './pages/ReportedPropertiesPage';
@@ -46,6 +50,9 @@ const QUEUE_SECTIONS: Record<
 const VALID_SHORTCUT_SECTIONS: ReadonlySet<AdminSectionId> = new Set([
   'dashboard',
   'users',
+  'moderators',
+  'permission_requests',
+  'my_permission_requests',
   'properties',
   'approval_verification',
   'live_verifications',
@@ -68,7 +75,15 @@ function readInitialShortcutSection(): AdminSectionId {
 }
 
 function AdminPortalRouter() {
-  const { isBootstrapping, isAuthenticated, setupStatus, sessionKey } = useAdminAuth();
+  const {
+    isBootstrapping,
+    isAuthenticated,
+    isAdmin,
+    isModerator,
+    hasPermission,
+    setupStatus,
+    sessionKey,
+  } = useAdminAuth();
   const [activeSection, setActiveSection] = useState<AdminSectionId>(() =>
     readInitialShortcutSection()
   );
@@ -79,7 +94,17 @@ function AdminPortalRouter() {
   const [reviewPropertyId, setReviewPropertyId] = useState<number | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
 
-  // Immediately clear any selected property dossier or navigation state when session ends (logout / 401 / 403).
+  const authorizedSectionIds = useMemo<AdminSectionId[]>(() => {
+    return ADMIN_NAV_ITEMS.filter((item) => {
+      if (item.adminOnly) return isAdmin;
+      if (item.moderatorOnly) return isModerator;
+      if (isAdmin) return true;
+      if (item.requiredModule) return hasPermission(item.requiredModule, 'READ');
+      return false;
+    }).map((item) => item.id);
+  }, [isAdmin, isModerator, hasPermission]);
+
+  // Reset navigation state when session ends.
   useEffect(() => {
     if (!isAuthenticated) {
       setReviewPropertyId(null);
@@ -87,6 +112,18 @@ function AdminPortalRouter() {
       setQueueFilter({ status: 'PENDING_APPROVAL', documentStatus: 'ALL' });
     }
   }, [isAuthenticated, sessionKey]);
+
+  // Auto-route moderators (or if a permission is dynamically revoked) to their first authorized section.
+  useEffect(() => {
+    if (!isAuthenticated || authorizedSectionIds.length === 0) return;
+    if (!authorizedSectionIds.includes(activeSection)) {
+      const preferred =
+        isModerator && authorizedSectionIds.includes('live_verifications')
+          ? 'live_verifications'
+          : authorizedSectionIds[0];
+      setActiveSection(preferred);
+    }
+  }, [isAuthenticated, isModerator, authorizedSectionIds, activeSection]);
 
   if (isBootstrapping) {
     return (
@@ -111,6 +148,9 @@ function AdminPortalRouter() {
   }
 
   const handleSelectSection = (section: AdminSectionId) => {
+    if (!authorizedSectionIds.includes(section)) {
+      return;
+    }
     setReviewPropertyId(null);
     setActiveSection(section);
     const preset = QUEUE_SECTIONS[section];
@@ -137,6 +177,9 @@ function AdminPortalRouter() {
   };
 
   const handleReviewProperty = (propertyId: number) => {
+    if (!isAdmin && !hasPermission('PROPERTY_LISTINGS', 'READ')) {
+      return;
+    }
     setReviewPropertyId(propertyId);
   };
 
@@ -158,16 +201,26 @@ function AdminPortalRouter() {
           onBack={() => setReviewPropertyId(null)}
           onActionCompleted={handleActionCompleted}
         />
-      ) : activeSection === 'dashboard' ? (
+      ) : activeSection === 'dashboard' && isAdmin ? (
         <AdminDashboardOverview
           onNavigate={handleSelectSection}
           onOpenQueueWithFilter={handleOpenQueueWithFilter}
           onReviewProperty={handleReviewProperty}
           refreshSignal={refreshSignal}
         />
+      ) : activeSection === 'my_permission_requests' ? (
+        <MyPermissionRequestsPage refreshSignal={refreshSignal} />
+      ) : activeSection === 'moderators' && isAdmin ? (
+        <ModeratorManagementPage refreshSignal={refreshSignal} />
+      ) : activeSection === 'permission_requests' && isAdmin ? (
+        <PermissionRequestsPage refreshSignal={refreshSignal} />
       ) : activeSection === 'live_verifications' ? (
         <VerificationReviewPage
-          onOpenPropertyReview={handleReviewProperty}
+          onOpenPropertyReview={
+            isAdmin || hasPermission('PROPERTY_LISTINGS', 'READ')
+              ? handleReviewProperty
+              : undefined
+          }
           onActionCompleted={handleActionCompleted}
           refreshSignal={refreshSignal}
         />
@@ -179,7 +232,7 @@ function AdminPortalRouter() {
           onReviewProperty={handleReviewProperty}
           refreshSignal={refreshSignal}
         />
-      ) : activeSection === 'users' ? (
+      ) : activeSection === 'users' && isAdmin ? (
         <UserManagementPage refreshSignal={refreshSignal} />
       ) : activeSection === 'reported_properties' ? (
         <ReportedPropertiesPage
@@ -190,8 +243,10 @@ function AdminPortalRouter() {
         <AnalyticsPage refreshSignal={refreshSignal} />
       ) : activeSection === 'activity_logs' ? (
         <ActivityLogsPage refreshSignal={refreshSignal} />
-      ) : (
+      ) : isAdmin ? (
         <SettingsPage refreshSignal={refreshSignal} />
+      ) : (
+        <MyPermissionRequestsPage refreshSignal={refreshSignal} />
       )}
     </AdminLayout>
   );

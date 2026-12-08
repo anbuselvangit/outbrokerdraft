@@ -52,8 +52,24 @@ public final class AdminAuthDtos {
             String status,
             String city,
             boolean mustChangePassword,
-            Instant createdAt
-    ) {}
+            Instant createdAt,
+            long permissionVersion,
+            java.util.List<ModeratorPermissionDtos.EffectiveModulePermissionDto> effectivePermissions
+    ) {
+        public AdminProfile(
+                Long id,
+                String fullName,
+                String email,
+                String phone,
+                String role,
+                String status,
+                String city,
+                boolean mustChangePassword,
+                Instant createdAt
+        ) {
+            this(id, fullName, email, phone, role, status, city, mustChangePassword, createdAt, 1L, java.util.List.of());
+        }
+    }
 
     public record AdminSessionResponse(
             String accessToken,

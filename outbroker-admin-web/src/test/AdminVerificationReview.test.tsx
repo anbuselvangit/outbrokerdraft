@@ -116,6 +116,9 @@ describe('Admin Web VerificationReviewPage — Private Photo Stream, Map, and St
 
     mockUseAdminAuth.mockReturnValue({
       accessToken: 'admin-jwt-token-xyz',
+      isAdmin: true,
+      isModerator: false,
+      hasPermission: () => true,
       admin: {
         id: 1,
         fullName: 'Chief Admin',
@@ -204,6 +207,10 @@ describe('Admin Web VerificationReviewPage — Private Photo Stream, Map, and St
   it('hides Approve and Reject buttons when the server returns any non-ADMIN role (strict single-ADMIN policy)', async () => {
     mockUseAdminAuth.mockReturnValue({
       accessToken: 'non-admin-token',
+      isAdmin: false,
+      isModerator: true,
+      hasPermission: (mod: string, op: string) =>
+        mod === 'VERIFICATION_REVIEW' && op === 'READ',
       admin: {
         id: 42,
         fullName: 'Read Only Reviewer',

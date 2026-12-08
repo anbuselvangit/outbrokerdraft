@@ -1,0 +1,299 @@
+OUTBROKER Final Live Verification Audit & Implementation Plan
+Complete repository-against-artifact audit and targeted implementation plan incorporating the live-verification requirements and the final moderator permission workflow: exactly one ADMIN with exclusive approval/rejection authority; explicitly assigned, READ-ONLY-by-default MODERATOR access; moderator requests for additional permissions requiring ADMIN approval; in-app CameraX capture with zero gallery uploads; fresh GPS telemetry validation; strict HTTP status semantics; zero pre-V5 grandfathering; migration safety; and preservation of all existing architecture, JWT authentication, APIs, database relationships, and unrelated functionality.
+
+This is a modified implementation-plan artifact, not an implementation. No source files, database records, migrations, or repository state have been changed. Review and approve the plan before implementation begins.
+1. Repository Audit: Implemented vs. Partially Implemented vs. Missing
+Requirement	Status	Current Repository Findings
+1. Single designated ADMIN with exclusive approval/rejection	Already Implemented	Enforced in DB by partial unique index uq_users_single_admin (V4 + postgres-local/V1), in AdminAuthService (refuses second ADMIN), and on PATCH /api/v1/admin/verifications/{id}/approve, PATCH /api/v1/admin/verifications/{id}/reject, and PATCH /api/v1/admin/properties/{id}/approve (@PreAuthorize("hasRole('ADMIN')") + requireActiveAdmin).
+2. Explicitly authorized read-only MODERATOR viewing photos & GPS	Missing	The inspected implementation is ADMIN-only. The role, authentication, security matcher, verification service/controller and Admin Web portal need a narrowly scoped moderator path for explicitly assigned verification READ access. Preserve ADMIN-only approval/rejection.
+3. In-app CameraX capture only (zero gallery uploads)	Already Implemented	InAppCameraXCaptureView.kt (PreviewView + ImageCapture) and PropertyVerificationScreen.kt enforce runtime CAMERA + ACCESS_FINE_LOCATION permissions with rationale and Settings shortcut; zero ACTION_PICK, GetContent, PickVisualMedia, or external camera intents exist (verified by LivePhotoVerificationSecurityTest.kt).
+4. GPS latitude, longitude, accuracy, and fix timestamp collected & validated	Already Implemented	GpsLocationService.kt requires ACCESS_FINE_LOCATION (rejects coarse-only), calls getCurrentLocation (PRIORITY_HIGH_ACCURACY, GRANULARITY_FINE, maxUpdateAgeMillis = 0L, zero last-known fallback), stamps capturedAt from hardware rawLocation.time, and transmits isMock. Backend GeofenceValidationService + PhotoVerificationService validate Haversine distance against DB property coordinates, system_settings radius/accuracy, fix staleness (<= 120s), mock GPS, suspicious jumps, single-use 10-min nonces, and SHA-256 photo deduplication.
+5. No auto-approval (PENDING_ADMIN_REVIEW until manual Admin approval)	Partially Implemented	New live uploads stay PENDING_ADMIN_REVIEW (Property.locationVerified = false, PropertyImage.verificationStatus = "UNVERIFIED") and AdminPropertyApprovalService blocks listing approval without an approved verification submission. Gap: Both V5 SQL files still grandfather pre-V5 APPROVED listings (legacy_pre_v5_verified = TRUE keeps location_verified = TRUE) instead of resetting all pre-V5 listings for manual approval.
+6. Strict HTTP status contract (201/400/401/403/413/415/500)	Partially Implemented	GpsVerificationController currently returns 422 for all rejections instead of 400/413/415; PhotoVerificationService groups oversized photos and invalid JPEG bytes under one REJECTED_INVALID_IMAGE code; GlobalExceptionHandler lacks explicit handlers for missing multipart parts/params (400), MaxUploadSizeExceededException (413), and HttpMediaTypeNotSupportedException (415), letting them fall through to 500.
+7. Android error-body parsing for 400/413/415 rejections	Partially Implemented	OutbrokerRepository.kt (submitLivePhotoVerificationToServer) reads only resp.body(), which Retrofit leaves null on 4xx responses, hiding server-computed distance, accuracy, and exact rejection reasons from the user.
+8. Private photo storage (prod fail-fast S3/R2, non-prod local fallback)	Already Implemented	PrivatePhotoStorageConfig, S3PrivatePhotoStorageService, and LocalPrivatePhotoStorageService fail fast on startup in prod if S3/R2 credentials are missing, expose zero public URLs, and stream bytes with Cache-Control: no-store and X-Content-Type-Options: nosniff.
+9. V1–V4 migrations untouched; additive V5 only	Already Implemented	V1–V4 are completely unchanged; all schema additions (verification_challenges, verification_submissions, verification_audit_history, users.deleted_at, ON DELETE RESTRICT, PostgreSQL immutability triggers) live exclusively in the two PostgreSQL V5 files.
+10. Backend & Admin Web test alignment	Partially Implemented	LiveVerificationPostgresIntegrationTest.java uses stale multipart param names (accuracyMeters, capturedAtEpochMs, isMockLocation vs accuracy, capturedAt, isMock), stale rate-limit property key (challenge-max-per-property vs challenge-rate-limit-per-property), and expects 200/400 instead of 201/415. AdminSecurityAndApprovalTest.java calls a renamed method (ensureConfiguredAdminProvisioned vs ensureEnvAdminProvisioned). No automated tests yet verify read-only MODERATOR access (200 on GET photo/list, 403 on approve/reject/non-verification admin routes) or 413 oversized upload.
+11. Dynamic module-level moderator permissions	Missing	No database-driven per-moderator/per-module permission model is identified in the inspected findings. Add READ, WRITE, CREATE, EDIT, MODIFY and DELETE flags, with READ-only defaults and no access to unassigned modules.
+12. Moderator permission request and ADMIN decision workflow	Missing	No workflow is identified for moderators to request additional access and for ADMIN to approve/reject, set duration, revoke, and audit grants. Add a request queue and server-enforced activation only after ADMIN approval.
+13. Permission audit and immediate revocation/expiry	Missing / to verify	Inspect existing audit facilities and extend them to capture requests, decisions, grants, changes, revocations and expiry. Permission checks must use current database state or safely invalidated cache.
+
+
+2. Exact API & Role Authorization Contract
+A. Owner Live Verification Endpoints (GpsVerificationController)
+- POST /api/v1/properties/{id}/verification/challenge — Owner JWT (AUDIENCE_CUSTOMER), property ownership verified server-side.
+  - 201 Created: Single-use 10-min nonce + effective geofence radius, max accuracy, max photo bytes.
+  - 401 Unauthorized: Missing/invalid/expired JWT.
+  - 403 Forbidden: Caller does not own property.
+  - 429 Too Many Requests (+ Retry-After): Challenge rate limit exceeded.
+- POST /api/v1/properties/{id}/verify-photo-gps (multipart/form-data: photo, latitude, longitude, accuracy, capturedAt, isMock, nonce; user identity taken exclusively from JWT):
+  - 201 Created: Valid JPEG (FF D8 FF), unused nonce, unique SHA-256, and passing GPS/geofence checks stored privately as PENDING_ADMIN_REVIEW (never auto-approved).
+  - 400 Bad Request: Missing/invalid multipart parts or fields, invalid/expired/replayed nonce, duplicate SHA-256 photo hash, stale fix (> 120s), mock GPS, poor accuracy, outside geofence, or suspicious jump.
+  - 401 Unauthorized: Missing, invalid, or expired JWT.
+  - 403 Forbidden: Caller does not own target property.
+  - 413 Payload Too Large: Photo exceeds outbroker.verification.max-photo-bytes or Spring multipart max file/request size (REJECTED_PHOTO_TOO_LARGE).
+  - 415 Unsupported Media Type: Non-JPEG magic bytes (FF D8 FF check fails) or unsupported Content-Type (REJECTED_INVALID_IMAGE).
+  - 500 Internal Server Error: Unexpected internal server errors only (sanitized envelope, no stack traces).
+- GET /api/v1/properties/{id}/verification/status — Owner JWT (200, 401, 403).
+B. Admin & Read-Only Moderator Authorization Matrix
+Endpoint	Designated ADMIN	Explicitly Authorized MODERATOR	Customer (OWNER/etc.)	Unauthenticated
+POST /api/v1/auth/register (with role=MODERATOR or ADMIN)	403	403	403	403
+POST /api/v1/admin/auth/login, /refresh	200 (ROLE_ADMIN)	200 (ROLE_MODERATOR)	403	401/403
+GET /api/v1/admin/auth/me, POST /logout, POST /change-password	200	200	403	401
+GET /api/v1/admin/verifications	200	200 (read-only)	403	401
+GET /api/v1/admin/verifications/{id}	200	200 (read-only)	403	401
+GET /api/v1/admin/verifications/{id}/photo	200 (ADMIN_PHOTO_VIEWED)	200 (MODERATOR_PHOTO_VIEWED)	403	401
+PATCH /api/v1/admin/verifications/{id}/approve	200	403	403	401
+PATCH /api/v1/admin/verifications/{id}/reject	200	403	403	401
+PATCH /api/v1/admin/users/{userId}/role (grant/revoke MODERATOR)	200 (cannot create/alter ADMIN)	403	403	401
+All other /api/v1/admin/** (properties approve/reject, users, reports, analytics, logs, settings)	200	403	403	401
+
+
+3. Exact Database Changes and Migration Safety
+Do not edit any Flyway migration that has already been applied or released. The original artifact refers to V5 files, but implementation must first inspect the actual Flyway schema history in every target environment.
+- V1–V4 must remain untouched.
+- If V5 has already been applied or released in any target environment, leave both V5 files and their checksums untouched. Add the required role/permission changes in the next additive migration (normally V6, only after confirming the actual migration sequence).
+- Only if V5 is confirmed not applied and unreleased in every target environment may the team consider including the changes in V5. Prefer the new additive migration if there is any uncertainty.
+- Keep the normal PostgreSQL and postgres-local migration paths in sync.
+- Do not drop/recreate existing application tables or erase user, listing, verification, or audit data.
+Existing live-verification schema changes from the original plan
+Retain the original planned schema work, subject to the migration rule above:
+1. Permit the MODERATOR role in the user role constraint while preserving the single-ADMIN partial unique index uq_users_single_admin.
+2. Add REJECTED_PHOTO_TOO_LARGE to the GPS verification log result constraint.
+3. Reset pre-V5 listings without an approved V5 verification submission so location_verified = FALSE, verified_badge = FALSE, and legacy_pre_v5_verified = FALSE.
+4. Move affected pre-V5 APPROVED listings to PENDING_APPROVAL and add the append-only RESET_PRE_V5_REQUIRES_MANUAL_APPROVAL audit event. Verify exact business impact and migration ordering before applying this reset in production.
+Additional moderator RBAC schema
+Create additive, database-driven storage for:
+
+Moderator module permissions
+- Permission ID, moderator/user ID and stable module key.
+- Independent READ, WRITE, CREATE, EDIT, MODIFY and DELETE flags.
+- Active/revoked state, granting ADMIN ID, grant timestamp, optional expiry and permission version.
+- Unique effective permission per moderator + module, or an explicitly documented grant-history model.
+Moderator permission requests
+- Request ID, moderator ID, module key, requested operation, reason and submission timestamp.
+- Status: PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED or REVOKED.
+- Reviewing ADMIN ID, review timestamp, decision reason, actual granted permission and optional expiry.
+Append-only permission audit
+- Actor, target moderator, module, action, previous values, new values, timestamp and related request/grant ID.
+- Record submission, approval, rejection, grant, modification, revocation, expiry and moderator activation/deactivation.
+- Prevent moderators and ordinary users from updating or deleting audit records.
+Default data behavior
+- When ADMIN assigns a module to a moderator, create an effective permission with READ = ON and WRITE/CREATE/EDIT/MODIFY/DELETE = OFF.
+- Modules not assigned by ADMIN must have no effective permission.
+- Do not create broad default access for all modules.
+- Do not create any moderator approval/rejection permission column or grant path. Approval/rejection remains a separate ADMIN-only authorization rule.
+4. Exact Files to Modify
+A. Backend (Spring Boot)
+1. The next safe Flyway migration in /outbroker-backend/src/main/resources/db/migration/ (normally V6 if V5 is already applied) — add the moderator role constraint update if still required, moderator permission tables, permission request table, indexes, constraints and audit support. Confirm the real Flyway history first.
+2. The matching migration under /outbroker-backend/src/main/resources/db/migration/postgres-local/ — keep local PostgreSQL schema parity. Do not edit V5 if it has been applied or released. Include the live-verification constraint and zero-grandfathering corrections in a new migration too if V5 is already applied; do not rewrite history.
+3. /outbroker-backend/src/main/java/com/outbroker/entity/UserRole.java
+   - Add MODERATOR; keep isCustomerRole() returning this != ADMIN && this != MODERATOR (blocks self-registration as MODERATOR), add isAdminPortalRole() (this == ADMIN || this == MODERATOR).
+4. /outbroker-backend/src/main/java/com/outbroker/security/SecurityConfig.java
+   - Permit hasAnyRole("ADMIN", "MODERATOR") strictly on:
+     - GET /api/v1/admin/verifications, GET /api/v1/admin/verifications/*, GET /api/v1/admin/verifications/*/photo
+     - GET /api/v1/admin/auth/me, POST /api/v1/admin/auth/logout, POST /api/v1/admin/auth/change-password
+   - Keep .requestMatchers("/api/v1/admin/**").hasRole("ADMIN") for every other admin route including all approve/reject mutations.
+5. /outbroker-backend/src/main/java/com/outbroker/security/JwtAuthenticationFilter.java
+   - On /api/v1/admin/**, allow AUDIENCE_ADMIN with an active revocable session for DB-verified ADMIN or MODERATOR, assigning ROLE_<DB_ROLE>.
+   - On non-admin customer routes, reject both ADMIN and MODERATOR tokens to maintain strict portal isolation.
+6. /outbroker-backend/src/main/java/com/outbroker/service/AdminAuthService.java
+   - Allow active ADMIN or explicitly authorized MODERATOR accounts to log in, refresh, fetch /me, change password, and log out.
+   - Critical security fix: In createAdminSession(User account), issue JWT with account.getRole().toUpperCase(Locale.ROOT) instead of hardcoded UserRole.ADMIN.name() so a MODERATOR token can never carry ADMIN.
+   - Keep ensureEnvAdminProvisioned() and claimInitialAdmin() strictly single-ADMIN only.
+7. /outbroker-backend/src/main/java/com/outbroker/controller/AdminAuthController.java
+   - Update @PreAuthorize on GET /me, POST /logout, and POST /change-password to hasAnyRole('ADMIN', 'MODERATOR').
+8. /outbroker-backend/src/main/java/com/outbroker/service/CustomerAuthService.java
+   - Block MODERATOR alongside ADMIN in login() and refresh() so portal staff must sign in via the isolated Admin Web portal.
+9. /outbroker-backend/src/main/java/com/outbroker/controller/AdminVerificationController.java
+   - Update class-level @PreAuthorize to method-level rules: hasAnyRole('ADMIN', 'MODERATOR') on GET /, GET /{submissionId}, and GET /{submissionId}/photo; keep hasRole('ADMIN') strictly on PATCH /{submissionId}/approve and PATCH /{submissionId}/reject.
+10. /outbroker-backend/src/main/java/com/outbroker/service/PhotoVerificationService.java
+    - Split size check vs. JPEG magic-byte check: emit REJECTED_PHOTO_TOO_LARGE when bytes.length > maxPhotoBytes, and REJECTED_INVALID_IMAGE when missing/empty/non-JPEG (FF D8 FF fails).
+    - Allow ADMIN or MODERATOR on read-only listing, detail, and private photo streaming (requireActiveAdminOrModerator), logging ADMIN_PHOTO_VIEWED or MODERATOR_PHOTO_VIEWED with the real actorRole.
+    - Keep approveSubmission() and rejectSubmission() strictly @PreAuthorize("hasRole('ADMIN')") + requireActiveAdmin(adminId).
+11. /outbroker-backend/src/main/java/com/outbroker/controller/GpsVerificationController.java
+    - Map POST /verify-photo-gps outcomes strictly to 201 Created (accepted PENDING_ADMIN_REVIEW), 413 Payload Too Large (REJECTED_PHOTO_TOO_LARGE), 415 Unsupported Media Type (REJECTED_INVALID_IMAGE), and 400 Bad Request (all other validation/geofence/nonce/hash rejections).
+    - Keep POST /verification/challenge returning 201 Created (429 + Retry-After on rate limit).
+12. /outbroker-backend/src/main/java/com/outbroker/common/GlobalExceptionHandler.java
+    - Add explicit handlers for:
+      - MissingServletRequestPartException, MissingServletRequestParameterException, MethodArgumentTypeMismatchException, MultipartException -> 400 Bad Request
+      - MaxUploadSizeExceededException -> 413 Payload Too Large
+      - HttpMediaTypeNotSupportedException -> 415 Unsupported Media Type
+13. /outbroker-backend/src/main/java/com/outbroker/dto/AdminGovernanceDtos.java, /outbroker-backend/src/main/java/com/outbroker/service/AdminGovernanceService.java, and /outbroker-backend/src/main/java/com/outbroker/controller/AdminGovernanceController.java
+    - Add Admin-only PATCH /api/v1/admin/users/{userId}/role (@PreAuthorize("hasRole('ADMIN')")) so the single designated ADMIN can explicitly authorize a user as read-only MODERATOR or revoke MODERATOR back to a customer role (strictly forbidding assigning/modifying ADMIN, revoking prior refresh tokens immediately, and writing an AdminActivityLog entry).
+A2. Additional Backend Modules — Dynamic Moderator RBAC
+The following are required responsibilities. First inspect the repository's package naming and existing governance patterns; reuse existing classes where suitable. Names below are proposed responsibilities, not a claim that these files already exist. Do not duplicate an existing service/controller.
+19. ModeratorPermission entity/model and repository
+    - Store the moderator + module permission record and independent permission flags.
+    - Provide repository methods to find current effective permissions, list permissions for a moderator, and persist ADMIN-approved changes.
+    - Enforce unique moderator/module ownership and active/expiry filtering.
+20. ModeratorPermissionRequest entity/model, DTOs and repository
+    - Store permission requests, reasons, statuses, ADMIN decision details and optional duration.
+    - Expose methods for a moderator to create/list only their own requests and for ADMIN to list/review requests.
+    - Never accept the reviewing ADMIN identity or granted state as trusted moderator-supplied input; derive actor identity from the authenticated principal.
+21. ModeratorPermissionService (new service or extension of existing governance service)
+    - getEffectivePermission(moderatorId, moduleKey): return current, non-expired, non-revoked permission.
+    - hasPermission(moderatorId, moduleKey, operation): check the exact operation flag; do not let WRITE imply CREATE/EDIT/MODIFY/DELETE.
+    - assignModuleReadOnly(adminId, moderatorId, moduleKey): create READ=ON and all write flags OFF only after ADMIN authorization.
+    - submitPermissionRequest(moderatorId, moduleKey, permission, reason, duration): validate allowed request types and create PENDING request.
+    - approvePermissionRequest(adminId, requestId, approvedPermission, expiry): verify ADMIN, record decision, and activate only the permission explicitly approved.
+    - rejectPermissionRequest(adminId, requestId, reason): record rejection without granting access.
+    - revokePermission(adminId, moderatorId, moduleKey, permission): revoke the selected grant and invalidate authorization state.
+    - expirePermissions(): expire time-limited grants; also check expiry during authorization so a delayed scheduled job cannot preserve access.
+    - Record every state change in append-only audit history.
+22. Permission authorization component / Spring Security evaluator
+    - Resolve module key and exact operation for every protected route/service method.
+    - Enforce database-backed permission state or a cache with reliable invalidation/version checks.
+    - Fail closed if permission lookup fails.
+    - Keep ADMIN-only approval/rejection checks separate and non-overridable.
+    - Never authorize from frontend state or stale JWT permission claims.
+23. ModeratorPermissionController (proposed API module)
+    - Moderator endpoints: submit a request and list own requests/current permissions.
+    - ADMIN endpoints: list all/pending requests, approve, reject, grant/revoke permissions, and inspect history.
+    - Apply role and operation-level authorization to every endpoint.
+    - Use the authenticated principal for actor identity; never trust user IDs supplied by the client for authorization.
+24. AdminGovernanceController / AdminGovernanceService
+    - Extend existing governance functionality rather than building a parallel admin system.
+    - Add ADMIN-only moderator creation/authorization, activation/deactivation, module assignment and permission review operations where they fit the existing design.
+    - Preserve the existing single-ADMIN guard. No endpoint may create, replace, demote or modify the designated ADMIN through moderator-management functions.
+    - Prevent ADMIN lockout and preserve existing account/session revocation rules.
+25. SecurityConfig.java, JwtAuthenticationFilter.java and AdminAuthService.java
+    - Allow MODERATOR authentication only through the isolated Admin portal flow.
+    - Derive the role from the authoritative account record; a moderator token must never contain ADMIN.
+    - Permit only the moderator's explicitly authorized routes. Initially, this means verification READ endpoints only when the verification module is assigned.
+    - Keep customer routes isolated from ADMIN/MODERATOR portal accounts.
+    - Do not place granular moderator permissions in JWT as the source of truth.
+26. AdminVerificationController.java and PhotoVerificationService.java
+    - Allow explicitly assigned MODERATOR verification READ access to list/detail/private photo/GPS telemetry.
+    - Check verification module READ permission for each read endpoint.
+    - Continue to require ADMIN for verification approve/reject service methods and controller routes.
+    - Log the real actor role and moderator photo-view activity.
+27. AdminAuthController.java
+    - Allow authenticated ADMIN and MODERATOR users to access only appropriate identity/session operations such as /me, logout and password change.
+    - Do not use this exception to open unrelated /api/v1/admin/** routes.
+28. GlobalExceptionHandler.java
+    - Preserve the original 400/413/415 multipart and media-type handling requirements.
+    - Return consistent, sanitized error envelopes for authorization failures; do not leak internal details.
+A3. Admin Web — Additional Moderator Management and Permission Requests
+29. AdminAuthContext.tsx
+    - Accept only server-confirmed ADMIN or MODERATOR portal identities.
+    - Keep role identity separate from module permissions; load current effective permissions from backend APIs.
+    - Clear or refresh local permission state after grants/revocations and on session refresh.
+30. Admin navigation / AdminLayout.tsx
+    - ADMIN sees Moderator Management and Permission Requests navigation entries.
+    - MODERATOR sees only assigned modules and their own Permission Requests page; no Admin management navigation.
+    - Keep the verification review page read-only for moderators.
+    - Do not rely on navigation filtering as the security boundary.
+31. ModeratorManagementPage.tsx (new page or existing page extension)
+    - ADMIN can create/authorize, list, search, activate/deactivate moderators.
+    - ADMIN can assign modules and view each moderator's effective permissions.
+    - ADMIN can grant/revoke module READ and approved operation permissions.
+    - Show who granted a permission, when it was granted and when it expires.
+    - No moderator-facing access to this page or its APIs.
+32. PermissionRequestsPage.tsx (ADMIN page)
+    - Display pending and historical requests.
+    - Show moderator, module, permission requested, reason, submission date and requested duration.
+    - Provide approve, reject-with-reason, alternate/lower grant, temporary grant and permanent grant actions.
+    - Require confirmation for grants/revocations and display the resulting effective permission.
+33. MyPermissionRequestsPage.tsx (MODERATOR page)
+    - Allow a moderator to request WRITE/CREATE/EDIT/MODIFY/DELETE for an assigned module.
+    - Capture reason and optional requested expiry/duration.
+    - Show PENDING/APPROVED/REJECTED/CANCELLED/EXPIRED/REVOKED status and ADMIN decision reason.
+    - Never show an action that directly enables the requested permission.
+34. VerificationReviewPage.tsx
+    - Keep photo and GPS telemetry visible only to moderators assigned verification READ.
+    - Hide approve/reject controls, property dossier navigation and other ADMIN-only actions for moderators.
+    - Display a clear READ-ONLY status and route any additional access need through the permission-request workflow.
+35. API client/types
+    - Add typed models and API methods for module permissions, permission requests, ADMIN decisions and audit history.
+    - Treat backend responses as authoritative. Do not infer access from button visibility or local storage.
+A4. Strict scope and non-regression boundary
+- Do not modify Android CameraX capture, GPS collection, upload flow or unrelated Android screens for moderator RBAC. Android changes remain limited to the original OutbrokerRepository.kt error-body parsing requirement and tests.
+- Do not alter existing customer role behavior, property ownership logic, listing search, payments, messaging, notifications or unrelated Admin modules unless a directly required authorization check is identified and separately explained.
+- Do not rename or reorganize unrelated classes, packages, APIs, database columns or frontend components.
+- Do not replace JWT authentication or introduce a new authentication provider.
+- Do not make broad refactors. Keep changes small, additive and isolated.
+- Before changing any existing API's authorization, document the current caller and compatibility impact. Preserve existing ADMIN behavior.
+- If a proposed change risks breaking another module, stop and report the dependency and a minimal safe alternative rather than silently changing it.
+B. Android App (Kotlin / Jetpack Compose)
+- Preserve InAppCameraXCaptureView.kt, PropertyVerificationScreen.kt, and GpsLocationService.kt as-is (all CameraX, runtime permission, and fresh GPS requirements are already implemented and passing).
+14. /app/src/main/java/com/example/data/repository/OutbrokerRepository.kt
+    - In submitLivePhotoVerificationToServer(), parse resp.errorBody() via Moshi on 400, 413, and 415 responses so the UI displays the authoritative server rejection message, measured distance, accuracy, and recapture instructions (and caches the server rejection state in Room rather than generic HTTP codes).
+    - Handle 413 ("Photo exceeds maximum size limit") and 415 ("Unsupported image format — capture a fresh JPEG photo") cleanly even if a proxy/container returns a bare status envelope.
+C. Admin Web (React / TypeScript)
+15. /outbroker-admin-web/src/context/AdminAuthContext.tsx
+    - Update assertAdminSession() to accept server-confirmed 'ADMIN' or 'MODERATOR' roles (rejecting all customer roles with 403).
+16. /outbroker-admin-web/src/App.tsx
+    - When admin?.role?.toUpperCase() === 'MODERATOR', default and lock the active section strictly to 'live_verifications' (preventing navigation to any Admin-only section or PropertyReviewPage).
+17. /outbroker-admin-web/src/components/AdminLayout.tsx
+    - When signed in as MODERATOR, filter sidebar navigation strictly to Verification Review, hide the Admin-only mobile bottom tabs, and display a MODERATOR · READ-ONLY badge instead of ADMIN.
+18. /outbroker-admin-web/src/pages/VerificationReviewPage.tsx
+    - Hide the Open Property Dossier button for non-ADMIN (MODERATOR) sessions; keep existing isStrictAdmin gate hiding approve/reject controls and showing the read-only moderator notice.
+5. Exact Tests to Update & Add
+1. Backend Integration Tests — /outbroker-backend/src/test/java/com/outbroker/integration/LiveVerificationPostgresIntegrationTest.java
+   - Fix dynamic property keys to outbroker.verification.challenge-rate-limit-per-property and outbroker.verification.challenge-rate-limit-per-user.
+   - Fix multipart parameter names to accuracy, capturedAt, isMock.
+   - Assert exact HTTP status codes: 201 on challenge & valid upload, 415 on non-JPEG magic bytes, 413 on oversized JPEG, 400 on missing field / replayed nonce / outside geofence, 401 unauthenticated, 403 non-owner, 429 + Retry-After on rate limit.
+   - Add read-only MODERATOR integration assertions: MODERATOR gets 200 on GET /api/v1/admin/verifications, GET /api/v1/admin/verifications/{id}, and GET /api/v1/admin/verifications/{id}/photo (logging MODERATOR_PHOTO_VIEWED), and gets 403 on PATCH /approve, PATCH /reject, and /api/v1/admin/properties/{id}/approve.
+   - Assert POST /api/v1/auth/register with role=MODERATOR returns 403.
+2. Backend Unit Tests — /outbroker-backend/src/test/java/com/outbroker/AdminSecurityAndApprovalTest.java
+   - Fix stale method references (ensureEnvAdminProvisioned and existsByEmailIgnoreCase).
+   - Add GlobalExceptionHandler assertions for 400 (MissingServletRequestPartException), 413 (MaxUploadSizeExceededException), and 415 (HttpMediaTypeNotSupportedException).
+   - Add AdminAuthService unit test confirming MODERATOR receives a JWT with role MODERATOR (never ADMIN) and cannot claim initial admin.
+3. Android Robolectric Tests — /app/src/test/java/com/example/LivePhotoVerificationSecurityTest.kt
+   - Keep all existing CameraX, zero-gallery, fine-GPS, and removed-local-path security assertions.
+   - Add unit tests verifying OutbrokerRepository parses structured JSON error bodies on HTTP 400, 413, and 415 responses without treating them as local verification passes.
+4. Admin Web Vitest Tests — /outbroker-admin-web/src/test/AdminVerificationReview.test.tsx
+   - Verify ADMIN sees approve/reject controls, private photo, and Leaflet map.
+   - Verify MODERATOR can authenticate into read-only Verification Review, view the private photo and GPS telemetry, and has zero approve/reject buttons or Admin-only navigation items rendered.
+5. Moderator RBAC backend tests
+   - New moderator has READ only for modules explicitly assigned by ADMIN; all write flags are OFF and unassigned modules return 403.
+   - A moderator cannot self-register as MODERATOR, self-grant, approve their own request, alter another moderator's request, or grant permissions to another account.
+   - A moderator can submit a request with module, operation, reason and optional duration; it remains PENDING and does not grant access.
+   - ADMIN approval activates only the permission actually approved; ADMIN rejection leaves access unchanged and records the reason.
+   - ADMIN can grant a lower/different permission, temporary access and permanent access.
+   - Expiry and revocation deny the next protected operation; test cache/session invalidation if caching exists.
+   - WRITE does not imply CREATE, EDIT, MODIFY or DELETE. Each operation is independently enforced.
+   - No CRUD permission can authorize property/verification approval or rejection.
+   - Permission audit records each request, decision, grant, change, revocation, expiry and actor identity; moderator cannot alter audit history.
+6. Admin Web RBAC tests
+   - ADMIN sees Moderator Management and Permission Requests.
+   - MODERATOR sees only assigned modules and their own request history.
+   - Moderator can submit a request but cannot activate or approve it.
+   - ADMIN can approve/reject and grant/revoke permissions; UI reflects backend state.
+   - Hiding a button is not treated as a security test; direct API tests must also prove authorization.
+7. Regression / non-disturbance tests
+   - Existing ADMIN login, single-ADMIN protection, listing approval, verification approval, audit history and existing Admin modules continue to work.
+   - Existing customer registration/login, tenant/buyer/owner/seller/broker behavior and ownership restrictions continue to work.
+   - Existing Android CameraX, no-gallery, fine-GPS, photo upload and error-body behavior continue to work.
+   - Existing API response contracts and database relationships remain compatible, except the explicitly documented changes in this plan.
+   - Run the relevant backend, Android and Admin Web test suites. Report actual execution status accurately; never label unexecuted tests as passed.
+Verification coverage note: Android compilation (compile_applet), Android Robolectric unit tests (./gradlew :app:testDebugUnitTest), and Admin Web Vitest + Vite production build (npm test, npm run build) will all be executed directly in this container. Maven (mvn) and Docker are not installed in this cloud build environment, so Spring Boot integration tests will be thoroughly verified by static/code review and documented clearly for local mvn test execution.
+6. Final Module-by-Module Change Summary and Protection of Existing Code
+Area / module	Required modification	What must remain unchanged
+Single ADMIN governance	Preserve the one-ADMIN invariant; ADMIN alone can grant/revoke moderator access and approve/reject listings and verification	Existing initial-admin setup, unique index and ADMIN login behavior
+UserRole / account role handling	Add MODERATOR safely and prevent public self-registration or self-promotion	Existing customer roles and their current business behavior
+Admin authentication	Permit a valid MODERATOR to authenticate only in the Admin portal; issue the true database role in JWT	Existing JWT format/session behavior where possible; never turn MODERATOR into ADMIN
+SecurityConfig / JWT filter	Add narrow moderator portal access and exact module-operation checks	Existing customer/Admin route isolation and ADMIN-only routes
+Moderator module permissions	Add database-backed READ/WRITE/CREATE/EDIT/MODIFY/DELETE flags per assigned module	No permissions for unassigned modules; no frontend-only authorization
+Permission request workflow	Add moderator request, ADMIN review, approval/rejection, temporary/permanent grant and revocation	No access becomes active before explicit ADMIN approval
+Verification review	Permit assigned moderators to view verification list/details/private photos/GPS only	Approve/reject remains ADMIN-only; private photo storage remains private
+Admin Moderator Management	Add account status, module assignment, permission and audit controls	Existing unrelated Admin pages and workflows
+Admin Permission Requests	Add pending queue, decision reasons, alternate grants, expiry and history	Existing dashboard navigation and modules except the required new entries
+Android verification	Preserve CameraX-only capture and fresh fine-GPS requirements; parse server error bodies as already specified	Do not add moderator RBAC to the customer Android app or change unrelated Android features
+Flyway / PostgreSQL	Add only safe additive migration(s), including matching postgres-local schema	Never edit applied migrations; never drop existing tables or reset unrelated data
+Tests	Add permission, direct API, expiry/revocation, ADMIN-exclusive and regression tests	Keep and pass existing verification/security tests
+
+
+Non-negotiable implementation boundary
+Modify only the files and database objects required by the audited changes. Do not disturb, rewrite, delete, rename or refactor unrelated code. Before implementation, produce a file-by-file change list with the exact purpose of each modification and the functions/methods being added or changed. If a requested change cannot be isolated without affecting another module, stop and explain the dependency before proceeding.
+Final permission workflow
+ADMIN creates/authorizes moderator → ADMIN assigns specific modules → moderator receives READ-ONLY access to those modules → moderator requests additional operation permission with a reason → ADMIN approves/rejects or grants a different level → only the approved permission becomes active → ADMIN can revoke it or it expires automatically.
+
+Property listing approval, verification approval and all other designated approval/rejection actions remain permanently ADMIN-only.
+Execution authorization
+PHASE 1 — READ-ONLY AUDIT: inspect the repository, current database migration state, route map, services, frontend modules and tests. Do not edit code or migrations.
+
+PHASE 2 — PRESENT PLAN: report existing vs missing functionality, exact existing files to modify, exact new files to create, API changes, database migration plan, method/function responsibilities, tests and regression risks.
+
+PHASE 3 — WAIT: stop and wait for explicit user approval. Do not begin implementation until approval is given.

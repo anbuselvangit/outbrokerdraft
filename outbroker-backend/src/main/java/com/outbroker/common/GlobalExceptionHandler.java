@@ -11,9 +11,15 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -33,10 +39,43 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.validationError("Validation failed for request payload.", fieldErrors));
     }
 
+    @ExceptionHandler({
+            MissingServletRequestPartException.class,
+            MissingServletRequestParameterException.class,
+            MethodArgumentTypeMismatchException.class,
+            MultipartException.class
+    })
+    public ResponseEntity<ApiResponse<Void>> handleMalformedMultipartOrParam(Exception ex) {
+        String message;
+        if (ex instanceof MissingServletRequestPartException partEx) {
+            message = "Missing required upload part: " + partEx.getRequestPartName();
+        } else if (ex instanceof MissingServletRequestParameterException paramEx) {
+            message = "Missing required request parameter: " + paramEx.getParameterName();
+        } else if (ex instanceof MethodArgumentTypeMismatchException mismatchEx) {
+            message = "Invalid value for parameter: " + mismatchEx.getName();
+        } else {
+            message = "Invalid or incomplete multipart upload request.";
+        }
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error(message));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUploadSizeExceeded(MaxUploadSizeExceededException ex) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(ApiResponse.error("Uploaded photo exceeds the maximum permitted file size."));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException ex) {
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+                .body(ApiResponse.error("Unsupported media type. Expected multipart/form-data with a JPEG photograph."));
+    }
+
     @ExceptionHandler({AccessDeniedException.class, AuthorizationDeniedException.class})
     public ResponseEntity<ApiResponse<Void>> handleSecurityAccessDenied(Exception ex) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(ApiResponse.error("Access denied: Administrator authorization is required."));
+                .body(ApiResponse.error("Access denied: Required authorization is missing or revoked."));
     }
 
     @ExceptionHandler({AuthenticationException.class, ApiExceptions.UnauthorizedException.class})

@@ -15,6 +15,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
@@ -57,7 +58,31 @@ public class AdminAuthService {
     private final String envAdminPhone;
     private final String setupSecret;
     private final boolean allowPasswordReset;
+    private final ModeratorPermissionService moderatorPermissionService;
 
+    public AdminAuthService(
+            UserRepository userRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            AdminActivityLogRepository auditLogRepository,
+            PasswordEncoder passwordEncoder,
+            JwtTokenProvider jwtTokenProvider,
+            Environment environment,
+            String envAdminEmail,
+            String envAdminPassword,
+            String envAdminName,
+            String envAdminPhone,
+            String setupSecret,
+            boolean allowPasswordReset
+    ) {
+        this(
+                userRepository, refreshTokenRepository, auditLogRepository,
+                passwordEncoder, jwtTokenProvider, environment,
+                envAdminEmail, envAdminPassword, envAdminName, envAdminPhone,
+                setupSecret, allowPasswordReset, null
+        );
+    }
+
+    @Autowired
     public AdminAuthService(
             UserRepository userRepository,
             RefreshTokenRepository refreshTokenRepository,
@@ -70,7 +95,8 @@ public class AdminAuthService {
             @Value("${outbroker.admin.bootstrap-name:OUTBROKER Platform Admin}") String envAdminName,
             @Value("${outbroker.admin.bootstrap-phone:+910000000001}") String envAdminPhone,
             @Value("${outbroker.admin.setup-secret:}") String setupSecret,
-            @Value("${outbroker.admin.password-reset:false}") boolean allowPasswordReset
+            @Value("${outbroker.admin.password-reset:false}") boolean allowPasswordReset,
+            ModeratorPermissionService moderatorPermissionService
     ) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -84,6 +110,7 @@ public class AdminAuthService {
         this.envAdminPhone = envAdminPhone == null || envAdminPhone.isBlank() ? "+910000000001" : envAdminPhone.trim();
         this.setupSecret = setupSecret == null ? "" : setupSecret.trim();
         this.allowPasswordReset = allowPasswordReset;
+        this.moderatorPermissionService = moderatorPermissionService;
     }
 
     public boolean isProdProfile() {
@@ -251,26 +278,29 @@ public class AdminAuthService {
         }
 
         User account = optAccount.get();
-        if (!UserRole.ADMIN.name().equalsIgnoreCase(account.getRole())) {
+        if (!isPortalRole(account.getRole())) {
             throw new ApiExceptions.ForbiddenOperationException(
-                    "Access denied: Only accounts with the ADMIN role can sign in to the Admin Dashboard."
+                    "Access denied: Only designated ADMIN or authorized MODERATOR accounts can sign in to the Admin Portal."
             );
         }
 
         if (!passwordEncoder.matches(req.password(), account.getPasswordHash())) {
             logAdminAction(account.getId(), "ADMIN_LOGIN_FAILED", "ADMIN_SESSION", account.getId(),
-                    "Failed administrator sign-in attempt (invalid password).");
+                    "Failed portal sign-in attempt (invalid password) for role=" + account.getRole() + ".");
             throw new ApiExceptions.UnauthorizedException(INVALID_ADMIN_CREDENTIALS_MSG);
         }
 
         if (!"ACTIVE".equalsIgnoreCase(account.getStatus())) {
             logAdminAction(account.getId(), "ADMIN_LOGIN_BLOCKED", "ADMIN_SESSION", account.getId(),
-                    "Blocked sign-in attempt for inactive/suspended administrator account.");
-            throw new ApiExceptions.ForbiddenOperationException("This administrator account is suspended.");
+                    "Blocked sign-in attempt for inactive/suspended " + account.getRole() + " account.");
+            throw new ApiExceptions.ForbiddenOperationException("This portal account is suspended.");
         }
 
-        logAdminAction(account.getId(), "ADMIN_LOGIN", "ADMIN_SESSION", account.getId(),
-                "Administrator authenticated on OUTBROKER Admin Web Dashboard.");
+        String loginAction = UserRole.MODERATOR.name().equalsIgnoreCase(account.getRole())
+                ? "MODERATOR_LOGIN"
+                : "ADMIN_LOGIN";
+        logAdminAction(account.getId(), loginAction, "ADMIN_SESSION", account.getId(),
+                account.getRole() + " authenticated on OUTBROKER Admin Web Dashboard.");
         return createAdminSession(account);
     }
 
@@ -280,9 +310,9 @@ public class AdminAuthService {
             AdminAuthDtos.ChangePasswordRequest req
     ) {
         User admin = userRepository.findById(adminUserId)
-                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Administrator account not found."));
-        if (!UserRole.ADMIN.name().equalsIgnoreCase(admin.getRole()) || !"ACTIVE".equalsIgnoreCase(admin.getStatus())) {
-            throw new ApiExceptions.ForbiddenOperationException("Active administrator privileges required.");
+                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Portal account not found."));
+        if (!isPortalRole(admin.getRole()) || !"ACTIVE".equalsIgnoreCase(admin.getStatus())) {
+            throw new ApiExceptions.ForbiddenOperationException("Active portal privileges required.");
         }
         if (!passwordEncoder.matches(req.currentPassword(), admin.getPasswordHash())) {
             logAdminAction(admin.getId(), "ADMIN_PASSWORD_CHANGE_FAILED", "ADMIN_SESSION", admin.getId(),
@@ -330,11 +360,11 @@ public class AdminAuthService {
         }
 
         User admin = userRepository.findById(existing.getUserId())
-                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Administrator account not found."));
-        if (!UserRole.ADMIN.name().equalsIgnoreCase(admin.getRole()) || !"ACTIVE".equalsIgnoreCase(admin.getStatus())) {
+                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Portal account not found."));
+        if (!isPortalRole(admin.getRole()) || !"ACTIVE".equalsIgnoreCase(admin.getStatus())) {
             existing.setRevoked(true);
             refreshTokenRepository.save(existing);
-            throw new ApiExceptions.ForbiddenOperationException("Administrator access has been revoked.");
+            throw new ApiExceptions.ForbiddenOperationException("Portal access has been revoked.");
         }
 
         existing.setRevoked(true);
@@ -356,15 +386,15 @@ public class AdminAuthService {
             refreshTokenRepository.revokeAllActiveForUser(adminUserId);
         }
         logAdminAction(adminUserId, "ADMIN_LOGOUT", "ADMIN_SESSION", adminUserId,
-                "Administrator signed out and session tokens (access & refresh) were revoked immediately.");
+                "Portal account signed out and session tokens (access & refresh) were revoked immediately.");
     }
 
     @Transactional(readOnly = true)
     public AdminAuthDtos.AdminProfile getAuthenticatedAdmin(Long adminUserId) {
         User admin = userRepository.findById(adminUserId)
-                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Administrator account not found."));
-        if (!UserRole.ADMIN.name().equalsIgnoreCase(admin.getRole()) || !"ACTIVE".equalsIgnoreCase(admin.getStatus())) {
-            throw new ApiExceptions.ForbiddenOperationException("Administrator privileges required.");
+                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Portal account not found."));
+        if (!isPortalRole(admin.getRole()) || !"ACTIVE".equalsIgnoreCase(admin.getStatus())) {
+            throw new ApiExceptions.ForbiddenOperationException("Active portal privileges required.");
         }
         return toAdminProfile(admin);
     }
@@ -386,17 +416,19 @@ public class AdminAuthService {
         }
     }
 
-    private AdminAuthDtos.AdminSessionResponse createAdminSession(User admin) {
+    private AdminAuthDtos.AdminSessionResponse createAdminSession(User account) {
+        String authoritativeRole = account.getRole().trim().toUpperCase(Locale.ROOT);
         String sessionJti = UUID.randomUUID().toString();
+        // Critical security invariant: sign the account's actual DB role (never hardcode ADMIN)
         String access = jwtTokenProvider.generateAccessToken(
-                admin.getId(), admin.getEmail(), UserRole.ADMIN.name(), JwtTokenProvider.AUDIENCE_ADMIN, sessionJti
+                account.getId(), account.getEmail(), authoritativeRole, JwtTokenProvider.AUDIENCE_ADMIN, sessionJti
         );
         String refresh = jwtTokenProvider.generateRefreshToken(
-                admin.getId(), JwtTokenProvider.AUDIENCE_ADMIN, sessionJti
+                account.getId(), JwtTokenProvider.AUDIENCE_ADMIN, sessionJti
         );
 
         RefreshToken entity = new RefreshToken();
-        entity.setUserId(admin.getId());
+        entity.setUserId(account.getId());
         entity.setTokenHash(JwtTokenProvider.sha256Hex(refresh));
         entity.setSessionJti(sessionJti);
         entity.setExpiresAt(Instant.now().plusMillis(jwtTokenProvider.getRefreshExpirationMs()));
@@ -404,8 +436,12 @@ public class AdminAuthService {
         refreshTokenRepository.save(entity);
 
         return new AdminAuthDtos.AdminSessionResponse(
-                access, refresh, "Bearer", JwtTokenProvider.AUDIENCE_ADMIN, toAdminProfile(admin)
+                access, refresh, "Bearer", JwtTokenProvider.AUDIENCE_ADMIN, toAdminProfile(account)
         );
+    }
+
+    private static boolean isPortalRole(String role) {
+        return UserRole.parse(role).map(UserRole::isAdminPortalRole).orElse(false);
     }
 
     private void logAdminAction(Long adminId, String action, String targetType, Long targetId, String summary) {
@@ -426,9 +462,14 @@ public class AdminAuthService {
     }
 
     private AdminAuthDtos.AdminProfile toAdminProfile(User u) {
+        java.util.List<com.outbroker.dto.ModeratorPermissionDtos.EffectiveModulePermissionDto> effectivePermissions =
+                (UserRole.MODERATOR.name().equalsIgnoreCase(u.getRole()) && moderatorPermissionService != null)
+                        ? moderatorPermissionService.getEffectivePermissions(u.getId())
+                        : java.util.List.of();
         return new AdminAuthDtos.AdminProfile(
                 u.getId(), u.getFullName(), u.getEmail(), u.getPhone(),
-                u.getRole(), u.getStatus(), u.getCity(), u.isMustChangePassword(), u.getCreatedAt()
+                u.getRole(), u.getStatus(), u.getCity(), u.isMustChangePassword(), u.getCreatedAt(),
+                u.getPermissionVersion(), effectivePermissions
         );
     }
 }

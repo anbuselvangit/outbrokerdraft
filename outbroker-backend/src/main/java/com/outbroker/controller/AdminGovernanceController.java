@@ -19,16 +19,15 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * Protected Admin Governance Controller powering Modules 7–11:
- * - User Management (/api/v1/admin/users)
- * - Reported Properties (/api/v1/admin/reports)
- * - Analytics (/api/v1/admin/analytics)
- * - Admin Activity Logs (/api/v1/admin/activity-logs)
- * - System Settings (/api/v1/admin/settings)
+ * Protected Admin & Dynamic Moderator Governance Controller:
+ * - User Management (/api/v1/admin/users) -> Strictly ADMIN-only
+ * - System Settings (/api/v1/admin/settings) -> Strictly ADMIN-only
+ * - Reported Properties (/api/v1/admin/reports) -> REPORTED_PROPERTIES (READ / WRITE)
+ * - Analytics (/api/v1/admin/analytics) -> ANALYTICS (READ)
+ * - Activity Logs (/api/v1/admin/activity-logs) -> ACTIVITY_LOGS (READ)
  */
 @RestController
 @RequestMapping("/api/v1/admin")
-@PreAuthorize("hasRole('ADMIN')")
 public class AdminGovernanceController {
 
     private final AdminGovernanceService governanceService;
@@ -38,6 +37,7 @@ public class AdminGovernanceController {
     }
 
     @GetMapping("/users")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<PropertyDtos.PagedResponse<AdminGovernanceDtos.AdminUserRowDto>>> listUsers(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String role,
@@ -52,6 +52,7 @@ public class AdminGovernanceController {
     }
 
     @PatchMapping("/users/{userId}/status")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<AdminGovernanceDtos.AdminUserRowDto>> updateUserStatus(
             @PathVariable Long userId,
             @RequestBody AdminGovernanceDtos.UpdateUserStatusRequest request,
@@ -65,6 +66,7 @@ public class AdminGovernanceController {
     }
 
     @GetMapping("/reports")
+    @PreAuthorize("@perm.can(authentication, 'REPORTED_PROPERTIES', 'READ')")
     public ResponseEntity<ApiResponse<PropertyDtos.PagedResponse<AdminGovernanceDtos.PropertyReportRowDto>>> listReports(
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
@@ -77,19 +79,21 @@ public class AdminGovernanceController {
     }
 
     @PatchMapping("/reports/{reportId}/resolve")
+    @PreAuthorize("@perm.can(authentication, 'REPORTED_PROPERTIES', 'WRITE')")
     public ResponseEntity<ApiResponse<AdminGovernanceDtos.PropertyReportRowDto>> resolveReport(
             @PathVariable Long reportId,
             @RequestBody AdminGovernanceDtos.ResolveReportRequest request,
             Authentication authentication
     ) {
-        Long adminId = (Long) authentication.getPrincipal();
+        Long actorId = (Long) authentication.getPrincipal();
         return ResponseEntity.ok(ApiResponse.ok(
                 "Property report updated",
-                governanceService.resolveReport(reportId, adminId, request)
+                governanceService.resolveReport(reportId, actorId, request)
         ));
     }
 
     @GetMapping("/analytics")
+    @PreAuthorize("@perm.can(authentication, 'ANALYTICS', 'READ')")
     public ResponseEntity<ApiResponse<AdminGovernanceDtos.AdminAnalyticsResponse>> getAnalytics() {
         return ResponseEntity.ok(ApiResponse.ok(
                 "Platform analytics retrieved",
@@ -98,6 +102,7 @@ public class AdminGovernanceController {
     }
 
     @GetMapping("/activity-logs")
+    @PreAuthorize("@perm.can(authentication, 'ACTIVITY_LOGS', 'READ')")
     public ResponseEntity<ApiResponse<PropertyDtos.PagedResponse<AdminGovernanceDtos.AdminActivityLogRowDto>>> listActivityLogs(
             @RequestParam(required = false) String actionType,
             @RequestParam(required = false) String targetType,
@@ -112,6 +117,7 @@ public class AdminGovernanceController {
     }
 
     @GetMapping("/settings")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<List<AdminGovernanceDtos.SystemSettingDto>>> listSettings() {
         return ResponseEntity.ok(ApiResponse.ok(
                 "System settings retrieved",
@@ -120,6 +126,7 @@ public class AdminGovernanceController {
     }
 
     @PutMapping("/settings/{key}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<AdminGovernanceDtos.SystemSettingDto>> updateSetting(
             @PathVariable String key,
             @RequestBody AdminGovernanceDtos.UpdateSystemSettingRequest request,

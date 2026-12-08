@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import com.example.BuildConfig
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -14,6 +15,18 @@ object NetworkModule {
     private val moshi: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
         .build()
+
+    private val verificationErrorEnvelopeAdapter = moshi.adapter<ApiEnvelopeDto<VerificationUploadResponseDto>>(
+        Types.newParameterizedType(
+            ApiEnvelopeDto::class.java,
+            VerificationUploadResponseDto::class.java
+        )
+    )
+
+    fun parseVerificationUploadErrorEnvelope(rawJson: String?): ApiEnvelopeDto<VerificationUploadResponseDto>? {
+        if (rawJson.isNullOrBlank()) return null
+        return runCatching { verificationErrorEnvelopeAdapter.fromJson(rawJson) }.getOrNull()
+    }
 
     fun normalizeBaseUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim().ifBlank { BuildConfig.OUTBROKER_API_BASE_URL }

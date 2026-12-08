@@ -609,13 +609,52 @@ class OutbrokerRepository(
                 nonce = nonce.toRequestBody(textPlain)
             )
 
-            val envelope = resp.body()
-            val data = envelope?.data
-                ?: throw IllegalStateException(envelope?.message ?: "Server rejected live photo verification (HTTP ${resp.code()}).")
+            if (resp.isSuccessful) {
+                val envelope = resp.body()
+                val data = envelope?.data
+                    ?: throw IllegalStateException(
+                        envelope?.message ?: "Server returned empty verification response (HTTP ${resp.code()})."
+                    )
+                // Cache server-returned verification attempt in Room (NEVER sets locationVerified=true client-side!)
+                cacheServerVerificationAttempt(property, actor, gpsReading, data)
+                return@runCatching data
+            }
 
-            // Cache server-returned verification attempt in Room (NEVER sets locationVerified=true client-side!)
-            cacheServerVerificationAttempt(property, actor, gpsReading, data)
-            data
+            val rawErrorBody = runCatching { resp.errorBody()?.string() }.getOrNull()
+            val errorEnvelope = NetworkModule.parseVerificationUploadErrorEnvelope(rawErrorBody)
+            val httpCode = resp.code()
+
+            if (httpCode == 400 || httpCode == 413 || httpCode == 415) {
+                val parsedData = errorEnvelope?.data ?: VerificationUploadResponseDto(
+                    passed = false,
+                    submissionId = null,
+                    status = "AUTO_REJECTED",
+                    resultCode = when (httpCode) {
+                        413 -> "REJECTED_PHOTO_TOO_LARGE"
+                        415 -> "REJECTED_INVALID_IMAGE"
+                        else -> "REJECTED_BAD_REQUEST"
+                    },
+                    distanceMeters = null,
+                    accuracyMeters = gpsReading.accuracyMeters,
+                    message = errorEnvelope?.message ?: when (httpCode) {
+                        413 -> "Verification photo exceeds the maximum allowed upload size."
+                        415 -> "Unsupported image format. Only live JPEG camera captures are accepted."
+                        else -> "Server rejected live photo verification (HTTP 400)."
+                    }
+                )
+                val safeFailureData = parsedData.copy(passed = false)
+                cacheServerVerificationAttempt(property, actor, gpsReading, safeFailureData)
+                return@runCatching safeFailureData
+            }
+
+            throw IllegalStateException(
+                errorEnvelope?.message ?: when (httpCode) {
+                    401 -> "Session expired or invalid. Please sign in again."
+                    403 -> "Only the property owner is authorized to submit verification for this listing."
+                    429 -> "Too many verification attempts. Please wait before trying again."
+                    else -> "Server rejected live photo verification (HTTP $httpCode)."
+                }
+            )
         }
     }
 

@@ -43,22 +43,26 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Full PostgreSQL + Flyway (V1-V5) integration test suite covering:
- *  - Challenge nonce issuance & HTTP 429 rate limiting
- *  - Multipart JPEG magic-byte, SHA-256 deduplication, and geofence validation
- *  - Strict single-ADMIN authorization & ownership boundaries (401/403)
- *  - Private photo streaming (Cache-Control: no-store + ADMIN_PHOTO_VIEWED audit)
+ * Full PostgreSQL + Flyway (V1-V6) integration test suite covering:
+ *  - Strict HTTP status contract on /verify-photo-gps (201, 400, 401, 403, 413, 415, 429)
+ *  - Challenge nonce issuance, single-use consumption, JPEG magic bytes, SHA-256 deduplication, geofence check
+ *  - Single-ADMIN authority + dynamic MODERATOR RBAC (READ-ONLY default, per-module independent flags,
+ *    permission request workflow, immediate revocation, and permanent non-delegable approve/reject lock)
+ *  - Private photo streaming (Cache-Control: no-store + ADMIN_PHOTO_VIEWED / MODERATOR_PHOTO_VIEWED audit)
  *  - Listing approval gate requiring approved live verification
  *  - Coordinate edit resetting location_verified & writing property_location_history
- *  - Append-only PostgreSQL immutability triggers on gps_verification_logs & verification_audit_history
+ *  - Append-only PostgreSQL immutability triggers on gps_verification_logs, verification_audit_history,
+ *    and moderator_permission_audit_logs
  *  - Append-only-safe soft-deletion & PII anonymization via AccountErasureService
  */
 @SpringBootTest
@@ -84,8 +88,8 @@ class LiveVerificationPostgresIntegrationTest {
         registry.add("spring.flyway.locations", () -> "classpath:db/migration/postgres-local");
         registry.add("outbroker.jwt.secret", () -> "integration-test-jwt-secret-key-at-least-64-bytes-long-0123456789abcdef");
         registry.add("outbroker.storage.local-private-dir", () -> tempPrivateStorageDir.toAbsolutePath().toString());
-        registry.add("outbroker.verification.challenge-max-per-property", () -> "3");
-        registry.add("outbroker.verification.challenge-max-per-user", () -> "20");
+        registry.add("outbroker.verification.challenge-rate-limit-per-property", () -> "3");
+        registry.add("outbroker.verification.challenge-rate-limit-per-user", () -> "20");
     }
 
     @Autowired private MockMvc mockMvc;
@@ -169,12 +173,12 @@ class LiveVerificationPostgresIntegrationTest {
     }
 
     @Test
-    void fullEndToEndVerificationAuthorizationTriggersCoordinateResetAndAccountErasure() throws Exception {
+    void fullEndToEndVerificationDynamicModeratorRbacTriggersCoordinateResetAndAccountErasure() throws Exception {
         // 1. Unauthenticated callers get 401
         mockMvc.perform(get("/api/v1/admin/verifications"))
                 .andExpect(status().isUnauthorized());
 
-        // 2. Non-admin caller on admin verification endpoints gets 403
+        // 2. Non-admin customer caller on admin verification endpoints gets 403
         mockMvc.perform(get("/api/v1/admin/verifications")
                         .header("Authorization", "Bearer " + ownerAToken))
                 .andExpect(status().isForbidden());
@@ -196,7 +200,7 @@ class LiveVerificationPostgresIntegrationTest {
                 .path("data").path("nonce").asText();
         assertFalse(nonce1.isBlank());
 
-        // 5. Reject non-JPEG payload (bad magic bytes)
+        // 5. Reject non-JPEG payload (bad magic bytes) -> HTTP 415 Unsupported Media Type
         MockMultipartFile fakePng = new MockMultipartFile(
                 "photo", "fake.jpg", "image/jpeg", new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A}
         );
@@ -204,26 +208,26 @@ class LiveVerificationPostgresIntegrationTest {
                         .file(fakePng)
                         .param("latitude", "12.971650")
                         .param("longitude", "77.594600")
-                        .param("accuracyMeters", "8.0")
-                        .param("capturedAtEpochMs", String.valueOf(Instant.now().toEpochMilli()))
-                        .param("isMockLocation", "false")
+                        .param("accuracy", "8.0")
+                        .param("capturedAt", String.valueOf(Instant.now().toEpochMilli()))
+                        .param("isMock", "false")
                         .param("nonce", nonce1)
                         .header("Authorization", "Bearer " + ownerAToken))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isUnsupportedMediaType());
 
-        // 6. Valid JPEG inside geofence -> creates PENDING_ADMIN_REVIEW submission
+        // 6. Valid JPEG inside geofence -> HTTP 201 Created, PENDING_ADMIN_REVIEW
         byte[] jpeg1 = minimalValidJpeg(1001);
         MockMultipartFile validPhoto = new MockMultipartFile("photo", "live.jpg", "image/jpeg", jpeg1);
         MvcResult uploadRes = mockMvc.perform(multipart("/api/v1/properties/{id}/verify-photo-gps", propertyA.getId())
                         .file(validPhoto)
                         .param("latitude", "12.971650")
                         .param("longitude", "77.594600")
-                        .param("accuracyMeters", "7.5")
-                        .param("capturedAtEpochMs", String.valueOf(Instant.now().toEpochMilli()))
-                        .param("isMockLocation", "false")
+                        .param("accuracy", "7.5")
+                        .param("capturedAt", String.valueOf(Instant.now().toEpochMilli()))
+                        .param("isMock", "false")
                         .param("nonce", nonce1)
                         .header("Authorization", "Bearer " + ownerAToken))
-                .andExpect(status().isOk())
+                .andExpect(status().isCreated())
                 .andReturn();
 
         JsonNode uploadData = objectMapper.readTree(uploadRes.getResponse().getContentAsString()).path("data");
@@ -232,26 +236,138 @@ class LiveVerificationPostgresIntegrationTest {
         Long submissionId = uploadData.path("submissionId").asLong();
         assertNotNull(submissionId);
 
-        // 7. Replaying the same nonce fails
+        // 7. Replaying the same nonce fails -> HTTP 400
         mockMvc.perform(multipart("/api/v1/properties/{id}/verify-photo-gps", propertyA.getId())
                         .file(new MockMultipartFile("photo", "replay.jpg", "image/jpeg", minimalValidJpeg(1002)))
                         .param("latitude", "12.971650")
                         .param("longitude", "77.594600")
-                        .param("accuracyMeters", "7.5")
-                        .param("capturedAtEpochMs", String.valueOf(Instant.now().toEpochMilli()))
-                        .param("isMockLocation", "false")
+                        .param("accuracy", "7.5")
+                        .param("capturedAt", String.valueOf(Instant.now().toEpochMilli()))
+                        .param("isMock", "false")
                         .param("nonce", nonce1)
                         .header("Authorization", "Bearer " + ownerAToken))
                 .andExpect(status().isBadRequest());
 
-        // 8. Admin cannot approve listing BEFORE verification submission is approved
+        // 8. Admin creates independent MODERATOR with VERIFICATION_REVIEW READ-ONLY
+        MvcResult createModRes = mockMvc.perform(post("/api/v1/admin/moderators")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Field Inspector Mod",
+                                  "email": "mod.int@outbroker.in",
+                                  "phone": "+919000000199",
+                                  "password": "StrongModPass#2026",
+                                  "city": "Bengaluru",
+                                  "initialReadModules": ["VERIFICATION_REVIEW"],
+                                  "reason": "Authorized to inspect live verification captures."
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Long modId = objectMapper.readTree(createModRes.getResponse().getContentAsString())
+                .path("data").path("id").asLong();
+        User modUser = userRepository.findById(modId).orElseThrow();
+        String modToken = jwtTokenProvider.generateAccessToken(modUser, JwtTokenProvider.AUDIENCE_ADMIN);
+
+        // 8a. Authorized MODERATOR can inspect verification list + stream private photo (logged as MODERATOR_PHOTO_VIEWED)
+        mockMvc.perform(get("/api/v1/admin/verifications")
+                        .header("Authorization", "Bearer " + modToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/admin/verifications/{id}/photo", submissionId)
+                        .header("Authorization", "Bearer " + modToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        assertTrue(auditRepository.findBySubmissionIdOrderByCreatedAtDesc(submissionId)
+                .stream().anyMatch(e -> "MODERATOR_PHOTO_VIEWED".equals(e.getAction())));
+
+        // 8b. MODERATOR is ALWAYS blocked (403) from approving/rejecting verifications or accessing unassigned/ADMIN modules
+        mockMvc.perform(patch("/api/v1/admin/verifications/{id}/approve", submissionId)
+                        .header("Authorization", "Bearer " + modToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"Moderator attempt\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + modToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/admin/properties")
+                        .header("Authorization", "Bearer " + modToken))
+                .andExpect(status().isForbidden());
+
+        // 8c. Immediate revocation blocks MODERATOR on next request with ZERO token change
+        mockMvc.perform(delete("/api/v1/admin/moderators/{id}/permissions/VERIFICATION_REVIEW", modId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Revoking read access\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/admin/verifications")
+                        .header("Authorization", "Bearer " + modToken))
+                .andExpect(status().isForbidden());
+
+        // 8d. Dynamic permission request workflow: assign PROPERTY_LISTINGS READ -> request MODIFY -> PENDING -> ADMIN approves
+        mockMvc.perform(post("/api/v1/admin/moderators/{id}/permissions/assign-modules", modId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"moduleKeys\":[\"PROPERTY_LISTINGS\"],\"reason\":\"Grant read-only listings\"}"))
+                .andExpect(status().isOk());
+
+        MvcResult permReqRes = mockMvc.perform(post("/api/v1/admin/permission-requests")
+                        .header("Authorization", "Bearer " + modToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "moduleKey": "PROPERTY_LISTINGS",
+                                  "requestedOperation": "MODIFY",
+                                  "reason": "Need temporary start-review access for intake queue",
+                                  "requestedDurationHours": 4
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Long permReqId = objectMapper.readTree(permReqRes.getResponse().getContentAsString())
+                .path("data").path("id").asLong();
+
+        // Still 403 while request is PENDING
+        mockMvc.perform(patch("/api/v1/admin/properties/{id}/start-review", propertyA.getId())
+                        .header("Authorization", "Bearer " + modToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden());
+
+        // ADMIN approves request -> MODERATOR can start-review, yet STILL gets 403 on approve!
+        mockMvc.perform(patch("/api/v1/admin/permission-requests/{id}/approve", permReqId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"grantedOperation\":\"MODIFY\",\"durationHours\":4,\"decisionReason\":\"Approved for intake shift\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/v1/admin/properties/{id}/start-review", propertyA.getId())
+                        .header("Authorization", "Bearer " + modToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/api/v1/admin/properties/{id}/approve", propertyA.getId())
+                        .header("Authorization", "Bearer " + modToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"Mod approve attempt\"}"))
+                .andExpect(status().isForbidden());
+
+        // 8e. Append-only trigger on moderator_permission_audit_logs blocks UPDATE and DELETE
+        assertThrows(DataAccessException.class, () ->
+                jdbcTemplate.update("DELETE FROM moderator_permission_audit_logs WHERE moderator_id = ?", modId)
+        );
+        assertThrows(DataAccessException.class, () ->
+                jdbcTemplate.update("UPDATE moderator_permission_audit_logs SET reason = 'tampered' WHERE moderator_id = ?", modId)
+        );
+
+        // 9. Admin cannot approve listing BEFORE verification submission is approved
         mockMvc.perform(patch("/api/v1/admin/properties/{id}/approve", propertyA.getId())
                         .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"note\":\"Premature approval\"}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isConflict());
 
-        // 9. Admin streams private photo with Cache-Control: no-store & logs ADMIN_PHOTO_VIEWED
+        // 10. Admin streams private photo with Cache-Control: no-store & logs ADMIN_PHOTO_VIEWED
         mockMvc.perform(get("/api/v1/admin/verifications/{id}/photo", submissionId)
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
@@ -260,13 +376,6 @@ class LiveVerificationPostgresIntegrationTest {
 
         assertTrue(auditRepository.findBySubmissionIdOrderByCreatedAtDesc(submissionId)
                 .stream().anyMatch(e -> "ADMIN_PHOTO_VIEWED".equals(e.getAction())));
-
-        // 10. Non-admin cannot approve verification -> 403
-        mockMvc.perform(patch("/api/v1/admin/verifications/{id}/approve", submissionId)
-                        .header("Authorization", "Bearer " + ownerAToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"note\":\"Sneaky\"}"))
-                .andExpect(status().isForbidden());
 
         // 11. Admin approves verification submission -> marks property locationVerified = true
         mockMvc.perform(patch("/api/v1/admin/verifications/{id}/approve", submissionId)

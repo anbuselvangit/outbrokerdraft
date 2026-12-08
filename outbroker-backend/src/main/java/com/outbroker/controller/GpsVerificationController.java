@@ -67,8 +67,13 @@ public class GpsVerificationController {
         );
 
         if (!result.passed()) {
-            return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
-                    .body(ApiResponse.ok(result.message(), result));
+            HttpStatus rejectionStatus = switch (result.resultCode()) {
+                case "REJECTED_PHOTO_TOO_LARGE" -> HttpStatus.PAYLOAD_TOO_LARGE;
+                case "REJECTED_INVALID_IMAGE" -> HttpStatus.UNSUPPORTED_MEDIA_TYPE;
+                default -> HttpStatus.BAD_REQUEST;
+            };
+            return ResponseEntity.status(rejectionStatus)
+                    .body(new ApiResponse<>(false, result.message(), result, null, java.time.Instant.now()));
         }
 
         return ResponseEntity.status(HttpStatus.CREATED)

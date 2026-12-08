@@ -65,10 +65,11 @@ export function VerificationReviewPage({
   onActionCompleted,
   refreshSignal = 0,
 }: VerificationReviewPageProps) {
-  const { accessToken, admin } = useAdminAuth();
+  const { accessToken, isAdmin, isModerator, hasPermission } = useAdminAuth();
 
   // Strict single-admin UI gate: only the server-confirmed ADMIN role sees approve/reject controls.
-  const isStrictAdmin = (admin?.role ?? '').toUpperCase() === 'ADMIN';
+  const isStrictAdmin = isAdmin;
+  const canOpenPropertyDossier = isAdmin || hasPermission('PROPERTY_LISTINGS', 'READ');
 
   const [statusFilter, setStatusFilter] = useState<VerificationStatusFilter>('PENDING_ADMIN_REVIEW');
   const [submissions, setSubmissions] = useState<AdminVerificationSubmission[]>([]);
@@ -440,7 +441,7 @@ export function VerificationReviewPage({
                     Submitted by <strong>{activeSubmission.submitterName}</strong> ({activeSubmission.submitterEmail})
                   </p>
                 </div>
-                {onOpenPropertyReview && (
+                {onOpenPropertyReview && canOpenPropertyDossier && (
                   <button
                     type="button"
                     onClick={() => onOpenPropertyReview(activeSubmission.propertyId)}
@@ -638,7 +639,8 @@ export function VerificationReviewPage({
                   >
                     <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>
-                      Approval and rejection actions are restricted strictly to the designated <strong>ADMIN</strong> account.
+                      {isModerator ? 'Moderator Read-Only Inspection: ' : ''}
+                      Approval and rejection actions are restricted strictly to the designated <strong>ADMIN</strong> account and cannot be delegated.
                     </span>
                   </div>
                 )
