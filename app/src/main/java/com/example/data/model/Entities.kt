@@ -15,10 +15,12 @@ data class UserEntity(
     @ColumnInfo(name = "full_name") val fullName: String,
     val email: String,
     val phone: String,
-    @ColumnInfo(name = "password_hash") val passwordHash: String,
+    @ColumnInfo(name = "password_hash") val passwordHash: String = "",
     val role: String, // UserRole.name
     val status: String = UserStatus.ACTIVE.name,
-    @ColumnInfo(name = "otp_verified") val otpVerified: Boolean = true,
+    @ColumnInfo(name = "otp_verified") val otpVerified: Boolean = false,
+    @ColumnInfo(name = "email_verified") val emailVerified: Boolean = false,
+    @ColumnInfo(name = "phone_verified") val phoneVerified: Boolean = false,
     val city: String = "Bengaluru",
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
 ) {

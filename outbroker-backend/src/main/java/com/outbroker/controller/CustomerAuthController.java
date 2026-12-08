@@ -57,4 +57,49 @@ public class CustomerAuthController {
         Long userId = (Long) authentication.getPrincipal();
         return ResponseEntity.ok(ApiResponse.ok("Customer profile", customerAuthService.getProfile(userId)));
     }
+
+    @PostMapping("/forgot-password")
+    public ResponseEntity<ApiResponse<AuthDtos.PasswordResetInitResponse>> forgotPassword(
+            @Valid @RequestBody AuthDtos.ForgotPasswordRequest request
+    ) {
+        AuthDtos.PasswordResetInitResponse response = customerAuthService.forgotPassword(request);
+        return ResponseEntity.ok(ApiResponse.ok(response.message(), response));
+    }
+
+    @PostMapping("/reset-password")
+    public ResponseEntity<ApiResponse<Void>> resetPassword(
+            @Valid @RequestBody AuthDtos.ResetPasswordRequest request
+    ) {
+        customerAuthService.resetPassword(request);
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Password reset successfully. All previous sessions have been revoked; please sign in again.",
+                null
+        ));
+    }
+
+    @PostMapping("/email-otp/send")
+    public ResponseEntity<ApiResponse<AuthDtos.OtpDispatchResponse>> sendEmailOtp(Authentication authentication) {
+        Long userId = (Long) authentication.getPrincipal();
+        AuthDtos.OtpDispatchResponse result = customerAuthService.sendEmailOtp(userId);
+        return ResponseEntity.ok(ApiResponse.ok(result.message(), result));
+    }
+
+    @PostMapping("/email-otp/verify")
+    public ResponseEntity<ApiResponse<AuthDtos.UserProfileResponse>> verifyEmailOtp(
+            @Valid @RequestBody AuthDtos.VerifyEmailOtpRequest request,
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        AuthDtos.UserProfileResponse profile = customerAuthService.verifyEmailOtp(userId, request);
+        return ResponseEntity.ok(ApiResponse.ok("Email address verified successfully.", profile));
+    }
+
+    @PostMapping("/phone-otp/send")
+    public ResponseEntity<ApiResponse<AuthDtos.PhoneVerificationStatusResponse>> sendPhoneOtp(
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        AuthDtos.PhoneVerificationStatusResponse status = customerAuthService.sendPhoneOtp(userId);
+        return ResponseEntity.ok(ApiResponse.ok(status.message(), status));
+    }
 }

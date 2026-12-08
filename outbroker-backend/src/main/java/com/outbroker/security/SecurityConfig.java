@@ -26,17 +26,20 @@ public class SecurityConfig {
     private final CloudflareAccessFilter cloudflareAccessFilter;
     private final AdminRateLimitFilter adminRateLimitFilter;
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final CustomerAuthRateLimitFilter customerAuthRateLimitFilter;
     private final ObjectMapper objectMapper;
 
     public SecurityConfig(
             CloudflareAccessFilter cloudflareAccessFilter,
             AdminRateLimitFilter adminRateLimitFilter,
             JwtAuthenticationFilter jwtAuthenticationFilter,
+            CustomerAuthRateLimitFilter customerAuthRateLimitFilter,
             ObjectMapper objectMapper
     ) {
         this.cloudflareAccessFilter = cloudflareAccessFilter;
         this.adminRateLimitFilter = adminRateLimitFilter;
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.customerAuthRateLimitFilter = customerAuthRateLimitFilter;
         this.objectMapper = objectMapper;
     }
 
@@ -72,6 +75,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/health", "/actuator/health", "/actuator/info").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/search/properties").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/properties/mine").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/properties/{propertyId:[0-9]+}").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/admin/auth/setup-status").permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/v1/auth/register",
@@ -139,6 +144,7 @@ public class SecurityConfig {
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(customerAuthRateLimitFilter, JwtAuthenticationFilter.class)
                 .addFilterBefore(adminRateLimitFilter, JwtAuthenticationFilter.class)
                 .addFilterBefore(cloudflareAccessFilter, AdminRateLimitFilter.class);
         return http.build();

@@ -46,6 +46,32 @@ interface OutbrokerSpringApi {
         @Body request: RefreshTokenRequestDto
     ): Response<ApiEnvelopeDto<Unit>>
 
+    @POST("auth/forgot-password")
+    suspend fun forgotPassword(
+        @Body request: ForgotPasswordRequestDto
+    ): Response<ApiEnvelopeDto<PasswordResetInitDto>>
+
+    @POST("auth/reset-password")
+    suspend fun resetPassword(
+        @Body request: ResetPasswordRequestDto
+    ): Response<ApiEnvelopeDto<Unit>>
+
+    @POST("auth/email-otp/send")
+    suspend fun sendEmailOtp(
+        @Header("Authorization") bearerToken: String
+    ): Response<ApiEnvelopeDto<OtpDispatchDto>>
+
+    @POST("auth/email-otp/verify")
+    suspend fun verifyEmailOtp(
+        @Header("Authorization") bearerToken: String,
+        @Body request: VerifyEmailOtpRequestDto
+    ): Response<ApiEnvelopeDto<AuthUserDto>>
+
+    @POST("auth/phone-otp/send")
+    suspend fun sendPhoneOtp(
+        @Header("Authorization") bearerToken: String
+    ): Response<ApiEnvelopeDto<PhoneVerificationStatusDto>>
+
     @GET("search/properties")
     suspend fun searchApprovedProperties(
         @Query("purpose") purpose: String? = null,
@@ -145,6 +171,27 @@ data class RegisterRequestDto(
 
 data class LoginRequestDto(val email: String, val password: String)
 data class RefreshTokenRequestDto(val refreshToken: String)
+data class ForgotPasswordRequestDto(val email: String)
+data class ResetPasswordRequestDto(val email: String, val code: String, val newPassword: String)
+data class VerifyEmailOtpRequestDto(val code: String)
+
+data class PasswordResetInitDto(
+    val message: String? = null,
+    val expiresInSeconds: Long = 600
+)
+
+data class OtpDispatchDto(
+    val channel: String = "EMAIL",
+    val destinationMasked: String = "",
+    val expiresInSeconds: Long = 600,
+    val delivered: Boolean = false
+)
+
+data class PhoneVerificationStatusDto(
+    val phoneVerified: Boolean = false,
+    val smsProviderConfigured: Boolean = false,
+    val message: String = ""
+)
 
 data class AuthUserDto(
     val id: Long,
@@ -153,7 +200,9 @@ data class AuthUserDto(
     val phone: String,
     val role: String,
     val status: String,
-    val city: String
+    val city: String,
+    val emailVerified: Boolean = false,
+    val phoneVerified: Boolean = false
 )
 
 data class AuthResponseDto(
@@ -161,7 +210,9 @@ data class AuthResponseDto(
     val refreshToken: String,
     val tokenType: String = "Bearer",
     val audience: String = "CUSTOMER_APP",
-    val user: AuthUserDto? = null
+    val user: AuthUserDto? = null,
+    val smsProviderConfigured: Boolean = false,
+    val phoneVerificationNote: String? = null
 )
 
 data class PropertySubmitDto(

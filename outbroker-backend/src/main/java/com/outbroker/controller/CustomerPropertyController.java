@@ -89,6 +89,20 @@ public class CustomerPropertyController {
         ));
     }
 
+    @GetMapping("/properties/{propertyId:[0-9]+}")
+    public ResponseEntity<ApiResponse<PropertyDtos.PropertySummaryDto>> getPropertyById(
+            @PathVariable Long propertyId,
+            Authentication authentication
+    ) {
+        Long requesterId = (authentication != null && authentication.getPrincipal() instanceof Long id)
+                ? id
+                : null;
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Property retrieved",
+                customerPropertyService.getPropertyById(propertyId, requesterId)
+        ));
+    }
+
     @GetMapping("/search/properties")
     public ResponseEntity<ApiResponse<PropertyDtos.PagedResponse<PropertyDtos.PropertySummaryDto>>> searchApproved(
             @RequestParam(required = false) String purpose,

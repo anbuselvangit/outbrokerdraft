@@ -20,14 +20,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import com.example.ui.screens.AuthGatewayScreen
+import com.example.ui.screens.ForgotResetPasswordScreen
 import com.example.ui.screens.OutbrokerPasswordTextField
 import com.example.ui.theme.OutbrokerTheme
+import com.example.ui.viewmodel.PasswordResetUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -57,28 +58,25 @@ class PasswordVisibilityTest {
         composeRule.setContent {
             OutbrokerTheme {
                 AuthGatewayScreen(
-                    pendingOtp = null,
                     onLogin = { email, password, _ ->
                         loginCalls++
                         lastSubmittedEmail = email
                         lastSubmittedPassword = password
                     },
-                    onQuickRoleLogin = {},
-                    onBeginRegister = { _, _, _, _, _, _, _ -> },
-                    onVerifyOtp = { _, _ -> },
-                    onCancelOtp = {},
-                    onResetPassword = { _, _, _, _ -> },
+                    onRegister = { _, _, _, _, _, _, _ -> },
+                    onOpenForgotPassword = {},
                     onOpenBlueprint = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
+        val emailInput = composeRule.onNodeWithTag("login_email_input")
         val passwordInput = composeRule.onNodeWithTag("login_password_input")
         val eyeToggle = composeRule.onNodeWithTag("login_password_visibility_toggle")
 
-        // 1. Enter custom password & verify initially hidden with closed eye icon
-        passwordInput.performTextClearance()
+        // 1. Enter custom email & password (fields start blank — no hardcoded demo values)
+        emailInput.performTextInput("customer@example.test")
         passwordInput.performTextInput("MySecret@2026")
         composeRule.waitForIdle()
 
@@ -101,7 +99,7 @@ class PasswordVisibilityTest {
         composeRule.onNodeWithTag("login_submit_button").performClick()
         composeRule.waitForIdle()
         assertEquals(1, loginCalls)
-        assertEquals("tenant@outbroker.in", lastSubmittedEmail)
+        assertEquals("customer@example.test", lastSubmittedEmail)
         assertEquals("MySecret@2026", lastSubmittedPassword)
 
         // 4. Tap eye icon again -> hidden again, eye closed icon, value still retained
@@ -121,7 +119,7 @@ class PasswordVisibilityTest {
 
     @Test
     fun passwordField_preservesCursorPositionAcrossVisibilityToggles() {
-        var currentPassword by mutableStateOf("Outbroker@123")
+        var currentPassword by mutableStateOf("SamplePass99")
 
         composeRule.setContent {
             OutbrokerTheme {
@@ -139,25 +137,22 @@ class PasswordVisibilityTest {
         val inputNode = composeRule.onNodeWithTag("cursor_password_input")
         val toggleNode = composeRule.onNodeWithTag("cursor_password_toggle")
 
-        // Place cursor in the middle of the password (index 5)
         inputNode.performTextInputSelection(TextRange(5))
         composeRule.waitForIdle()
 
         val selectionBefore = inputNode.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
         assertEquals(TextRange(5), selectionBefore)
 
-        // Toggle to visible -> cursor must remain at index 5
         toggleNode.performClick()
         composeRule.waitForIdle()
         val selectionWhenVisible = inputNode.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
         assertEquals("Cursor position must not reset when revealing password", TextRange(5), selectionWhenVisible)
 
-        // Toggle back to hidden -> cursor must still remain at index 5
         toggleNode.performClick()
         composeRule.waitForIdle()
         val selectionWhenHiddenAgain = inputNode.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
         assertEquals("Cursor position must not reset when hiding password", TextRange(5), selectionWhenHiddenAgain)
-        assertEquals("Outbroker@123", currentPassword)
+        assertEquals("SamplePass99", currentPassword)
     }
 
     @Test
@@ -168,27 +163,22 @@ class PasswordVisibilityTest {
         composeRule.setContent {
             OutbrokerTheme {
                 AuthGatewayScreen(
-                    pendingOtp = null,
                     onLogin = { _, _, _ -> },
-                    onQuickRoleLogin = {},
-                    onBeginRegister = { _, _, _, password, _, _, onError ->
+                    onRegister = { _, _, _, password, _, _, onError ->
                         registerCalls++
-                        if (password.length < 6) {
-                            lastError = "Password must be at least 6 characters."
+                        if (password.length < 8) {
+                            lastError = "Password must be at least 8 characters and include a letter and digit."
                             onError(lastError)
                         }
                     },
-                    onVerifyOtp = { _, _ -> },
-                    onCancelOtp = {},
-                    onResetPassword = { _, _, _, _ -> },
+                    onOpenForgotPassword = {},
                     onOpenBlueprint = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        // Switch to Create Account tab
-        composeRule.onNodeWithText("Create Account").performClick()
+        composeRule.onNodeWithTag("auth_tab_create_account").performClick()
         composeRule.waitForIdle()
 
         val regPassword = composeRule.onNodeWithTag("reg_password_input")
@@ -198,11 +188,9 @@ class PasswordVisibilityTest {
         regPassword.performTextInput("abc")
         composeRule.waitForIdle()
 
-        // Initially hidden
         regPassword.assert(hasPasswordMask)
         regToggle.assertContentDescriptionEquals("Show password")
 
-        // Reveal password without submitting
         regToggle.performClick()
         composeRule.waitForIdle()
         regPassword.assert(hasNoPasswordMask)
@@ -210,13 +198,11 @@ class PasswordVisibilityTest {
         regToggle.assertContentDescriptionEquals("Hide password")
         assertEquals(0, registerCalls)
 
-        // Password validation still triggers when submitting short password
-        composeRule.onNodeWithTag("reg_continue_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("reg_submit_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(1, registerCalls)
-        composeRule.onNodeWithText("Password must be at least 6 characters.").assertIsDisplayed()
+        composeRule.onNodeWithText("Password must be at least 8 characters and include a letter and digit.").assertIsDisplayed()
 
-        // Toggle hidden again and verify value retained
         regToggle.performClick()
         composeRule.waitForIdle()
         regPassword.assert(hasPasswordMask)
@@ -224,62 +210,61 @@ class PasswordVisibilityTest {
     }
 
     @Test
-    fun resetPasswordDialog_togglesVisibility_andSubmitsEnteredPassword() {
+    fun forgotResetPasswordScreen_togglesVisibility_andSubmitsEnteredCodeAndPassword() {
         var resetCalls = 0
+        var capturedCode = ""
         var capturedNewPassword = ""
 
         composeRule.setContent {
             OutbrokerTheme {
-                AuthGatewayScreen(
-                    pendingOtp = null,
-                    onLogin = { _, _, _ -> },
-                    onQuickRoleLogin = {},
-                    onBeginRegister = { _, _, _, _, _, _, _ -> },
-                    onVerifyOtp = { _, _ -> },
-                    onCancelOtp = {},
-                    onResetPassword = { _, newPassword, onSuccess, _ ->
+                ForgotResetPasswordScreen(
+                    uiState = PasswordResetUiState(
+                        step = 2,
+                        email = "owner@example.test",
+                        infoMessage = "If an account exists for that email, a 6-digit password reset code has been sent."
+                    ),
+                    onRequestCode = {},
+                    onConfirmReset = { _, code, newPassword, onSuccess ->
                         resetCalls++
+                        capturedCode = code
                         capturedNewPassword = newPassword
                         onSuccess()
                     },
-                    onOpenBlueprint = {}
+                    onBack = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("forgot_password_button").performClick()
+        val codeInput = composeRule.onNodeWithTag("reset_code_input")
+        val resetInput = composeRule.onNodeWithTag("reset_new_password_input")
+        val confirmInput = composeRule.onNodeWithTag("reset_confirm_password_input")
+        val resetToggle = composeRule.onNodeWithTag("reset_new_password_visibility_toggle")
+
+        codeInput.performTextInput("482910")
+        resetInput.performTextInput("FreshPass99")
+        confirmInput.performTextInput("FreshPass99")
         composeRule.waitForIdle()
 
-        val resetInput = composeRule.onNodeWithTag("reset_password_input")
-        val resetToggle = composeRule.onNodeWithTag("reset_password_visibility_toggle")
-
-        resetInput.performTextInput("FreshPass@99")
-        composeRule.waitForIdle()
-
-        // Initially hidden
         resetInput.assert(hasPasswordMask)
         resetToggle.assertContentDescriptionEquals("Show password")
 
-        // Reveal password -> readable, does not submit
         resetToggle.performClick()
         composeRule.waitForIdle()
         resetInput.assert(hasNoPasswordMask)
-        resetInput.assertTextContains("FreshPass@99")
+        resetInput.assertTextContains("FreshPass99")
         resetToggle.assertContentDescriptionEquals("Hide password")
         assertEquals(0, resetCalls)
 
-        // Hide password again
         resetToggle.performClick()
         composeRule.waitForIdle()
         resetInput.assert(hasPasswordMask)
-        resetToggle.assertContentDescriptionEquals("Show password")
 
-        // Submit reset password
-        composeRule.onNodeWithTag("confirm_reset_password_button").performClick()
+        composeRule.onNodeWithTag("reset_confirm_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(1, resetCalls)
-        assertEquals("FreshPass@99", capturedNewPassword)
+        assertEquals("482910", capturedCode)
+        assertEquals("FreshPass99", capturedNewPassword)
     }
 
     @Test
@@ -292,13 +277,9 @@ class PasswordVisibilityTest {
             OutbrokerTheme {
                 Box(modifier = Modifier.size(width = width, height = height)) {
                     AuthGatewayScreen(
-                        pendingOtp = null,
                         onLogin = { _, _, _ -> },
-                        onQuickRoleLogin = {},
-                        onBeginRegister = { _, _, _, _, _, _, _ -> },
-                        onVerifyOtp = { _, _ -> },
-                        onCancelOtp = {},
-                        onResetPassword = { _, _, _, _ -> },
+                        onRegister = { _, _, _, _, _, _, _ -> },
+                        onOpenForgotPassword = {},
                         onOpenBlueprint = {}
                     )
                 }

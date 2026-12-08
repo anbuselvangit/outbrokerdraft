@@ -24,9 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Architecture
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -64,6 +65,8 @@ import com.example.ui.theme.OutbrokerRedDark
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.StatusApprovedBg
 import com.example.ui.theme.StatusApprovedText
+import com.example.ui.theme.StatusPendingBg
+import com.example.ui.theme.StatusPendingText
 
 @Composable
 fun NotificationsCenterScreen(
@@ -158,7 +161,7 @@ fun ProfileAndRoleHubScreen(
     onSaveBackendUrl: (String) -> Unit = {},
     onCheckBackendHealth: (String) -> Unit = {},
     onSyncBackend: () -> Unit = {},
-    onSwitchRoleAccount: (UserRole) -> Unit,
+    onOpenEmailVerification: () -> Unit = {},
     onOpenBlueprint: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -210,12 +213,17 @@ fun ProfileAndRoleHubScreen(
                     Text("Email: ${user.email}", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
                     Text("Phone: ${user.phone}", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
                     Text("City: ${user.city}", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
-                    Surface(color = StatusApprovedBg, shape = RoundedCornerShape(8.dp)) {
+                    Surface(
+                        color = if (user.emailVerified) StatusApprovedBg else StatusPendingBg,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
                         Text(
-                            text = "Account Status: ${user.statusEnum.label} • OTP Verified" +
-                                if (hasBackendToken) " • Live JWT Active" else "",
+                            text = "Status: ${user.statusEnum.label}" +
+                                (if (user.emailVerified) " • Email Verified" else " • Email Unverified") +
+                                (if (user.phoneVerified) " • Phone Verified" else " • Phone Unverified") +
+                                (if (hasBackendToken) " • Encrypted JWT Active" else ""),
                             style = MaterialTheme.typography.labelMedium,
-                            color = StatusApprovedText,
+                            color = if (user.emailVerified) StatusApprovedText else StatusPendingText,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -299,19 +307,29 @@ fun ProfileAndRoleHubScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = OutbrokerRed)
+                        Icon(
+                            imageVector = if (user.emailVerified) Icons.Filled.VerifiedUser else Icons.Filled.MarkEmailUnread,
+                            contentDescription = null,
+                            tint = OutbrokerRed
+                        )
                         Spacer(Modifier.width(8.dp))
-                        Text("Switch Customer Role Dashboard", style = MaterialTheme.typography.titleMedium, color = OutbrokerRedDark)
+                        Text("Email & Phone Verification", style = MaterialTheme.typography.titleMedium, color = OutbrokerRedDark)
                     }
                     Text(
-                        text = "Switch between Tenant, Buyer, and Owner views. Property verification and Admin approvals are managed exclusively in the separate OUTBROKER Admin Web Dashboard.",
+                        text = if (user.emailVerified) {
+                            "Your email address is verified. Phone verification remains unverified unless an SMS gateway is configured."
+                        } else {
+                            "Verify your email address via 6-digit OTP to submit, edit, archive, or report properties."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = InkSecondary
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RoleSwitchChip(UserRole.TENANT, user.roleEnum == UserRole.TENANT, onSwitchRoleAccount, Modifier.weight(1f))
-                        RoleSwitchChip(UserRole.BUYER, user.roleEnum == UserRole.BUYER, onSwitchRoleAccount, Modifier.weight(1f))
-                        RoleSwitchChip(UserRole.OWNER, user.roleEnum.canSubmitListings, onSwitchRoleAccount, Modifier.weight(1f))
+                    Button(
+                        onClick = onOpenEmailVerification,
+                        colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("profile_verify_email_button")
+                    ) {
+                        Text(if (user.emailVerified) "View Verification Status" else "Verify Email via OTP")
                     }
                 }
             }
@@ -340,33 +358,6 @@ fun ProfileAndRoleHubScreen(
                 Spacer(Modifier.width(8.dp))
                 Text("Sign Out")
             }
-        }
-    }
-}
-
-@Composable
-private fun RoleSwitchChip(
-    role: UserRole,
-    isCurrent: Boolean,
-    onSelect: (UserRole) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    if (isCurrent) {
-        Button(
-            onClick = {},
-            colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
-            modifier = modifier.height(46.dp)
-        ) {
-            Text("${role.label} (Active)", style = MaterialTheme.typography.labelMedium)
-        }
-    } else {
-        OutlinedButton(
-            onClick = { onSelect(role) },
-            border = BorderStroke(1.dp, BorderHairline),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = InkPrimary),
-            modifier = modifier.height(46.dp).testTag("switch_role_${role.name.lowercase()}")
-        ) {
-            Text(role.label, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

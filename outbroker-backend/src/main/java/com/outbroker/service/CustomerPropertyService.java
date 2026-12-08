@@ -78,6 +78,7 @@ public class CustomerPropertyService {
         if (!"ACTIVE".equalsIgnoreCase(submitter.getStatus())) {
             throw new ApiExceptions.ForbiddenOperationException("Suspended accounts cannot submit listings.");
         }
+        requireVerifiedEmail(submitter);
         boolean canSubmit = UserRole.parse(submitter.getRole())
                 .map(UserRole::canSubmitProperties)
                 .orElse(false);
@@ -86,6 +87,7 @@ public class CustomerPropertyService {
                     "Only Owner, Seller, or Broker accounts can submit properties."
             );
         }
+        validateCoordinates(req.latitude(), req.longitude());
 
         // Offline synchronization idempotency: prevent duplicate submissions on retry
         String cleanSubmissionId = req.clientSubmissionId() != null && !req.clientSubmissionId().isBlank()
@@ -148,6 +150,12 @@ public class CustomerPropertyService {
     ) {
         User submitter = userRepository.findById(submitterId)
                 .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("User account not found."));
+        if (!"ACTIVE".equalsIgnoreCase(submitter.getStatus())) {
+            throw new ApiExceptions.ForbiddenOperationException("Suspended accounts cannot edit listings.");
+        }
+        requireVerifiedEmail(submitter);
+        validateCoordinates(req.latitude(), req.longitude());
+
         Property property = propertyRepository.findById(propertyId)
                 .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Property not found."));
 
@@ -240,6 +248,10 @@ public class CustomerPropertyService {
     public PropertyDtos.PropertySummaryDto softDeleteOwnProperty(Long submitterId, Long propertyId) {
         User submitter = userRepository.findById(submitterId)
                 .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("User account not found."));
+        if (!"ACTIVE".equalsIgnoreCase(submitter.getStatus())) {
+            throw new ApiExceptions.ForbiddenOperationException("Suspended accounts cannot archive listings.");
+        }
+        requireVerifiedEmail(submitter);
         Property property = propertyRepository.findById(propertyId)
                 .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Property not found."));
 
@@ -277,6 +289,7 @@ public class CustomerPropertyService {
         if (!"ACTIVE".equalsIgnoreCase(reporter.getStatus())) {
             throw new ApiExceptions.ForbiddenOperationException("Suspended accounts cannot submit property reports.");
         }
+        requireVerifiedEmail(reporter);
         Property property = propertyRepository.findById(propertyId)
                 .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Property not found."));
         if ("DELETED".equalsIgnoreCase(property.getStatus())) {
@@ -293,6 +306,20 @@ public class CustomerPropertyService {
         report.setDetails(details.trim());
         report.setStatus("OPEN");
         propertyReportRepository.save(report);
+    }
+
+    @Transactional(readOnly = true)
+    public PropertyDtos.PropertySummaryDto getPropertyById(Long propertyId, Long requesterUserId) {
+        Property property = propertyRepository.findById(propertyId)
+                .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Property not found."));
+        boolean isOwner = requesterUserId != null && property.getOwnerId().equals(requesterUserId);
+        if (isOwner) {
+            return AdminPropertyApprovalService.toPropertySummary(property);
+        }
+        if (!"APPROVED".equalsIgnoreCase(property.getStatus())) {
+            throw new ApiExceptions.ResourceNotFoundException("Property not found.");
+        }
+        return AdminPropertyApprovalService.toPropertySummary(property);
     }
 
     @Transactional(readOnly = true)
@@ -412,6 +439,23 @@ public class CustomerPropertyService {
                 item.setAmenity(a.trim());
                 amenityRepository.save(item);
             }
+        }
+    }
+
+    private void requireVerifiedEmail(User user) {
+        if (!user.isEmailVerified()) {
+            throw new ApiExceptions.ForbiddenOperationException(
+                    "Please verify your email address via OTP before performing this action."
+            );
+        }
+    }
+
+    private void validateCoordinates(Double latitude, Double longitude) {
+        if (latitude == null || !Double.isFinite(latitude) || latitude < -90.0 || latitude > 90.0) {
+            throw new ApiExceptions.BadRequestException("Latitude must be a finite number between -90 and 90.");
+        }
+        if (longitude == null || !Double.isFinite(longitude) || longitude < -180.0 || longitude > 180.0) {
+            throw new ApiExceptions.BadRequestException("Longitude must be a finite number between -180 and 180.");
         }
     }
 }

@@ -74,10 +74,11 @@ import com.example.ui.components.OutbrokerBrandWordmark
 import com.example.ui.screens.AuthGatewayScreen
 import com.example.ui.screens.BlueprintExplorerScreen
 import com.example.ui.screens.BuyerCompareScreen
+import com.example.ui.screens.ForgotResetPasswordScreen
 import com.example.ui.screens.MarketplaceDiscoverScreen
 import com.example.ui.screens.NotificationsCenterScreen
+import com.example.ui.screens.OtpVerificationScreen
 import com.example.ui.screens.OwnerLeadsScreen
-import com.example.data.local.DatabaseSeeder
 import com.example.ui.screens.OwnerMyPropertiesScreen
 import com.example.ui.screens.OwnerPropertyFormScreen
 import com.example.ui.screens.ProfileAndRoleHubScreen
@@ -113,7 +114,9 @@ private data class NavTabItem(val label: String, val icon: ImageVector, val test
 fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
     val isDbReady by vm.isDbReady.collectAsStateWithLifecycle()
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
-    val pendingOtp by vm.pendingOtpRegistration.collectAsStateWithLifecycle()
+    val emailOtpUiState by vm.emailOtpUiState.collectAsStateWithLifecycle()
+    val showEmailOtpScreen by vm.showEmailOtpScreen.collectAsStateWithLifecycle()
+    val passwordResetUiState by vm.passwordResetUiState.collectAsStateWithLifecycle()
     val searchFilter by vm.searchFilter.collectAsStateWithLifecycle()
     val publicProperties by vm.publicDiscoveryProperties.collectAsStateWithLifecycle()
     val savedProperties by vm.savedProperties.collectAsStateWithLifecycle()
@@ -147,6 +150,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
     var verifyPropertyId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     var showBlueprintExplorer by rememberSaveable { mutableStateOf(false) }
+    var showForgotPassword by rememberSaveable { mutableStateOf(false) }
     var ownerFormVisible by rememberSaveable { mutableStateOf(false) }
     var editingProperty by remember { mutableStateOf<PropertyFull?>(null) }
 
@@ -199,15 +203,45 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { innerPadding ->
             Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                AuthGatewayScreen(
-                    pendingOtp = pendingOtp,
-                    onLogin = vm::login,
-                    onQuickRoleLogin = vm::quickRoleLogin,
-                    onBeginRegister = vm::beginRegistrationWithOtp,
-                    onVerifyOtp = vm::verifyOtpAndCompleteRegistration,
-                    onCancelOtp = vm::cancelOtpRegistration,
-                    onResetPassword = vm::resetPassword,
-                    onOpenBlueprint = { showBlueprintExplorer = true }
+                if (showForgotPassword) {
+                    ForgotResetPasswordScreen(
+                        uiState = passwordResetUiState,
+                        onRequestCode = vm::requestPasswordResetCode,
+                        onConfirmReset = vm::confirmPasswordReset,
+                        onBack = {
+                            showForgotPassword = false
+                            vm.resetPasswordResetState()
+                        }
+                    )
+                } else {
+                    AuthGatewayScreen(
+                        onLogin = vm::login,
+                        onRegister = vm::registerAccount,
+                        onOpenForgotPassword = { prefill ->
+                            vm.resetPasswordResetState(prefill)
+                            showForgotPassword = true
+                        },
+                        onOpenBlueprint = { showBlueprintExplorer = true }
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    if (showEmailOtpScreen) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { innerPadding ->
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                OtpVerificationScreen(
+                    user = activeUser,
+                    uiState = emailOtpUiState,
+                    onSendEmailOtp = vm::sendEmailOtp,
+                    onVerifyEmailOtp = vm::verifyEmailOtp,
+                    onCheckPhoneStatus = vm::checkPhoneVerificationStatus,
+                    onBack = vm::closeEmailOtpScreen
                 )
             }
         }
@@ -490,7 +524,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     onSaveBackendUrl = vm::updateBackendBaseUrl,
                                     onCheckBackendHealth = vm::checkBackendHealth,
                                     onSyncBackend = vm::syncWithBackend,
-                                    onSwitchRoleAccount = vm::quickRoleLogin,
+                                    onOpenEmailVerification = vm::openEmailOtpScreen,
                                     onOpenBlueprint = { showBlueprintExplorer = true },
                                     onLogout = vm::logout
                                 )
@@ -534,7 +568,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     onSaveBackendUrl = vm::updateBackendBaseUrl,
                                     onCheckBackendHealth = vm::checkBackendHealth,
                                     onSyncBackend = vm::syncWithBackend,
-                                    onSwitchRoleAccount = vm::quickRoleLogin,
+                                    onOpenEmailVerification = vm::openEmailOtpScreen,
                                     onOpenBlueprint = { showBlueprintExplorer = true },
                                     onLogout = vm::logout
                                 )
@@ -575,7 +609,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     onSaveBackendUrl = vm::updateBackendBaseUrl,
                                     onCheckBackendHealth = vm::checkBackendHealth,
                                     onSyncBackend = vm::syncWithBackend,
-                                    onSwitchRoleAccount = vm::quickRoleLogin,
+                                    onOpenEmailVerification = vm::openEmailOtpScreen,
                                     onOpenBlueprint = { showBlueprintExplorer = true },
                                     onLogout = vm::logout
                                 )

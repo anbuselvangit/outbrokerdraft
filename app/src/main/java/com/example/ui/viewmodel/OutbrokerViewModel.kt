@@ -56,14 +56,23 @@ import kotlinx.coroutines.launch
 
 import java.io.File
 
-data class PendingOtpRegistration(
-    val fullName: String,
-    val email: String,
-    val phone: String,
-    val password: String,
-    val role: UserRole,
-    val city: String,
-    val expectedOtp: String = "482910"
+data class EmailOtpUiState(
+    val isLoading: Boolean = false,
+    val codeSent: Boolean = false,
+    val maskedDestination: String? = null,
+    val expiresInSeconds: Long = 600,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val phoneStatusNote: String? = null,
+    val smsProviderConfigured: Boolean = false
+)
+
+data class PasswordResetUiState(
+    val step: Int = 1,
+    val isLoading: Boolean = false,
+    val email: String = "",
+    val infoMessage: String? = null,
+    val errorMessage: String? = null
 )
 
 enum class VerificationFlowStage {
@@ -100,8 +109,14 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
     private val _snackbarMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessage: SharedFlow<String> = _snackbarMessage.asSharedFlow()
 
-    private val _pendingOtpRegistration = MutableStateFlow<PendingOtpRegistration?>(null)
-    val pendingOtpRegistration: StateFlow<PendingOtpRegistration?> = _pendingOtpRegistration.asStateFlow()
+    private val _emailOtpUiState = MutableStateFlow(EmailOtpUiState())
+    val emailOtpUiState: StateFlow<EmailOtpUiState> = _emailOtpUiState.asStateFlow()
+
+    private val _showEmailOtpScreen = MutableStateFlow(false)
+    val showEmailOtpScreen: StateFlow<Boolean> = _showEmailOtpScreen.asStateFlow()
+
+    private val _passwordResetUiState = MutableStateFlow(PasswordResetUiState())
+    val passwordResetUiState: StateFlow<PasswordResetUiState> = _passwordResetUiState.asStateFlow()
 
     // Search & Comparison state
     private val _searchFilter = MutableStateFlow(SearchFilter())
@@ -420,100 +435,208 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
     fun login(email: String, password: String, onError: (String) -> Unit) {
         viewModelScope.launch {
             repository.loginWithBackend(email, password).fold(
-                onSuccess = { (user, syncedLive) ->
+                onSuccess = { session ->
                     _searchFilter.value = SearchFilter()
-                    val suffix = if (syncedLive) " • Connected to Backend" else " • Local Cache"
-                    emitMessage("Welcome back, ${user.fullName} (${user.roleEnum.label})$suffix")
+                    _emailOtpUiState.value = EmailOtpUiState(
+                        phoneStatusNote = session.phoneVerificationNote,
+                        smsProviderConfigured = session.smsProviderConfigured
+                    )
+                    emitMessage("Welcome back, ${session.user.fullName} (${session.user.roleEnum.label})")
                 },
-                onFailure = { onError(it.message ?: "Login failed") }
+                onFailure = { onError(it.message ?: "Login failed.") }
             )
         }
     }
 
-    fun quickRoleLogin(role: UserRole) {
-        if (role == UserRole.ADMIN) {
-            emitMessage("Administrator access is restricted to the OUTBROKER Admin Web Dashboard.")
-            return
-        }
-        val email = when (role) {
-            UserRole.TENANT -> "tenant@outbroker.in"
-            UserRole.BUYER -> "buyer@outbroker.in"
-            UserRole.OWNER, UserRole.SELLER, UserRole.BROKER -> "owner@outbroker.in"
-            UserRole.ADMIN -> return
-        }
-        viewModelScope.launch {
-            repository.quickDemoLogin(email).fold(
-                onSuccess = {
-                    _searchFilter.value = SearchFilter()
-                    emitMessage("Signed in as ${it.fullName} (${it.roleEnum.label})")
-                },
-                onFailure = { emitMessage(it.message ?: "Unable to switch account") }
-            )
-        }
-    }
-
-    fun beginRegistrationWithOtp(
+    fun registerAccount(
         fullName: String,
         email: String,
         phone: String,
         password: String,
         role: UserRole,
         city: String,
-        onValidationError: (String) -> Unit
+        onError: (String) -> Unit
     ) {
-        if (fullName.isBlank()) return onValidationError("Full name is required.")
-        if (!SecurityUtils.isValidEmail(email)) return onValidationError("Enter a valid email address.")
-        if (!SecurityUtils.isValidPhone(phone)) return onValidationError("Enter a valid 10-digit mobile number.")
-        if (password.length < 6) return onValidationError("Password must be at least 6 characters.")
-        if (role == UserRole.ADMIN) return onValidationError("Admin accounts cannot be self-registered.")
-
-        _pendingOtpRegistration.value = PendingOtpRegistration(
-            fullName = fullName.trim(),
-            email = email.trim(),
-            phone = phone.trim(),
-            password = password,
-            role = role,
-            city = city.ifBlank { "Bengaluru" }
-        )
-    }
-
-    fun cancelOtpRegistration() {
-        _pendingOtpRegistration.value = null
-    }
-
-    fun verifyOtpAndCompleteRegistration(enteredOtp: String, onError: (String) -> Unit) {
-        val pending = _pendingOtpRegistration.value ?: return
-        if (enteredOtp.trim() != pending.expectedOtp) {
-            onError("Invalid OTP code. Use ${pending.expectedOtp} for verification.")
-            return
+        if (fullName.trim().length < 2) return onError("Full name must be at least 2 characters.")
+        if (!SecurityUtils.isValidEmail(email)) return onError("Enter a valid email address.")
+        if (!SecurityUtils.isValidPhone(phone)) return onError("Enter a valid 10-digit mobile number.")
+        if (!SecurityUtils.isValidCustomerPassword(password)) {
+            return onError("Password must be at least 8 characters and include at least one letter and one digit.")
         }
+        if (role == UserRole.ADMIN) return onError("Admin accounts cannot be self-registered.")
+
         viewModelScope.launch {
             repository.registerUserWithBackend(
-                fullName = pending.fullName,
-                email = pending.email,
-                phone = pending.phone,
-                password = pending.password,
-                role = pending.role,
-                city = pending.city
+                fullName = fullName,
+                email = email,
+                phone = phone,
+                password = password,
+                role = role,
+                city = city
             ).fold(
-                onSuccess = { (user, syncedLive) ->
-                    _pendingOtpRegistration.value = null
-                    val suffix = if (syncedLive) " (Synced with Spring Boot backend)" else " (Saved locally)"
-                    emitMessage("Account verified! Welcome to OUTBROKER, ${user.fullName}.$suffix")
+                onSuccess = { session ->
+                    _searchFilter.value = SearchFilter()
+                    _emailOtpUiState.value = EmailOtpUiState(
+                        phoneStatusNote = session.phoneVerificationNote,
+                        smsProviderConfigured = session.smsProviderConfigured
+                    )
+                    _showEmailOtpScreen.value = !session.user.emailVerified
+                    emitMessage("Account created! Verify your email address via OTP to unlock listing actions.")
+                    if (!session.user.emailVerified) {
+                        sendEmailOtp()
+                    }
                 },
                 onFailure = { onError(it.message ?: "Registration failed.") }
             )
         }
     }
 
-    fun resetPassword(email: String, newPassword: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+    fun openEmailOtpScreen() {
+        _emailOtpUiState.value = _emailOtpUiState.value.copy(errorMessage = null)
+        _showEmailOtpScreen.value = true
+    }
+
+    fun closeEmailOtpScreen() {
+        _showEmailOtpScreen.value = false
+    }
+
+    fun sendEmailOtp() {
         viewModelScope.launch {
-            repository.resetPassword(email, newPassword).fold(
+            _emailOtpUiState.value = _emailOtpUiState.value.copy(
+                isLoading = true,
+                errorMessage = null,
+                statusMessage = null
+            )
+            repository.sendEmailOtp().fold(
+                onSuccess = { dispatch ->
+                    _emailOtpUiState.value = _emailOtpUiState.value.copy(
+                        isLoading = false,
+                        codeSent = true,
+                        maskedDestination = dispatch.destinationMasked,
+                        expiresInSeconds = dispatch.expiresInSeconds,
+                        statusMessage = "A 6-digit verification code has been sent to ${dispatch.destinationMasked}.",
+                        errorMessage = null
+                    )
+                    emitMessage("Email verification code sent.")
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Failed to send email OTP."
+                    _emailOtpUiState.value = _emailOtpUiState.value.copy(
+                        isLoading = false,
+                        errorMessage = msg
+                    )
+                    emitMessage(msg)
+                }
+            )
+        }
+    }
+
+    fun verifyEmailOtp(code: String) {
+        viewModelScope.launch {
+            _emailOtpUiState.value = _emailOtpUiState.value.copy(
+                isLoading = true,
+                errorMessage = null
+            )
+            repository.verifyEmailOtp(code).fold(
                 onSuccess = {
-                    emitMessage("Password updated securely. You can now sign in.")
+                    _emailOtpUiState.value = _emailOtpUiState.value.copy(
+                        isLoading = false,
+                        statusMessage = "Email verified successfully!",
+                        errorMessage = null
+                    )
+                    _showEmailOtpScreen.value = false
+                    emitMessage("Email verified! All customer features are now unlocked.")
+                },
+                onFailure = { err ->
+                    _emailOtpUiState.value = _emailOtpUiState.value.copy(
+                        isLoading = false,
+                        errorMessage = err.message ?: "Email OTP verification failed."
+                    )
+                }
+            )
+        }
+    }
+
+    fun checkPhoneVerificationStatus() {
+        viewModelScope.launch {
+            _emailOtpUiState.value = _emailOtpUiState.value.copy(isLoading = true, errorMessage = null)
+            repository.requestPhoneOtpStatus().fold(
+                onSuccess = { status ->
+                    _emailOtpUiState.value = _emailOtpUiState.value.copy(
+                        isLoading = false,
+                        smsProviderConfigured = status.smsProviderConfigured,
+                        phoneStatusNote = status.message
+                    )
+                    emitMessage(status.message)
+                },
+                onFailure = { err ->
+                    _emailOtpUiState.value = _emailOtpUiState.value.copy(
+                        isLoading = false,
+                        errorMessage = err.message ?: "Could not check phone verification status."
+                    )
+                }
+            )
+        }
+    }
+
+    fun resetPasswordResetState(prefillEmail: String = "") {
+        _passwordResetUiState.value = PasswordResetUiState(
+            step = 1,
+            email = prefillEmail.trim()
+        )
+    }
+
+    fun requestPasswordResetCode(email: String) {
+        viewModelScope.launch {
+            _passwordResetUiState.value = _passwordResetUiState.value.copy(
+                isLoading = true,
+                email = email.trim(),
+                errorMessage = null,
+                infoMessage = null
+            )
+            repository.requestPasswordReset(email).fold(
+                onSuccess = { msg ->
+                    _passwordResetUiState.value = _passwordResetUiState.value.copy(
+                        step = 2,
+                        isLoading = false,
+                        email = email.trim(),
+                        infoMessage = msg,
+                        errorMessage = null
+                    )
+                },
+                onFailure = { err ->
+                    _passwordResetUiState.value = _passwordResetUiState.value.copy(
+                        isLoading = false,
+                        errorMessage = err.message ?: "Could not request password reset code."
+                    )
+                }
+            )
+        }
+    }
+
+    fun confirmPasswordReset(
+        email: String,
+        code: String,
+        newPassword: String,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _passwordResetUiState.value = _passwordResetUiState.value.copy(
+                isLoading = true,
+                errorMessage = null
+            )
+            repository.confirmPasswordReset(email, code, newPassword).fold(
+                onSuccess = { msg ->
+                    _passwordResetUiState.value = PasswordResetUiState()
+                    emitMessage(msg)
                     onSuccess()
                 },
-                onFailure = { onError(it.message ?: "Could not reset password.") }
+                onFailure = { err ->
+                    _passwordResetUiState.value = _passwordResetUiState.value.copy(
+                        isLoading = false,
+                        errorMessage = err.message ?: "Could not reset password."
+                    )
+                }
             )
         }
     }
@@ -521,10 +644,12 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
     fun logout() {
         viewModelScope.launch {
             repository.logout()
+            _showEmailOtpScreen.value = false
+            _emailOtpUiState.value = EmailOtpUiState()
             _comparePropertyIds.value = emptySet()
             _searchFilter.value = SearchFilter()
             _lastGpsEvaluation.value = null
-            emitMessage("Signed out securely. Your data remains saved in the database.")
+            emitMessage("Signed out securely.")
         }
     }
 

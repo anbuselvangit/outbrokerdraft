@@ -95,89 +95,21 @@ class OutbrokerRepository(
     fun observeNotifications(userId: Long): Flow<List<NotificationEntity>> =
         interactionDao.observeUserNotifications(userId)
 
-    // --- Authentication, Registration & Forgot/Reset Password (Customer App: Tenant, Buyer, Owner Only) ---
-    suspend fun login(email: String, password: String): Result<UserEntity> {
-        val user = userDao.getUserByEmail(email.trim())
-            ?: return Result.failure(IllegalArgumentException("No account found for this email."))
-        if (user.roleEnum == UserRole.ADMIN) {
-            return Result.failure(
-                SecurityException("Administrator accounts must sign in through the OUTBROKER Admin Web Dashboard.")
-            )
-        }
-        if (!SecurityUtils.verifyPassword(password, user.passwordHash)) {
-            return Result.failure(IllegalArgumentException("Invalid email or password."))
-        }
-        if (user.statusEnum == UserStatus.SUSPENDED) {
-            return Result.failure(IllegalStateException("Your account has been suspended by an administrator."))
-        }
-        sessionManager.saveSession(user.id)
-        return Result.success(user)
-    }
-
-    suspend fun quickDemoLogin(email: String): Result<UserEntity> {
-        val user = userDao.getUserByEmail(email)
-            ?: return Result.failure(IllegalArgumentException("Demo account not found."))
-        if (user.roleEnum == UserRole.ADMIN) {
-            return Result.failure(
-                SecurityException("Administrator access is only available on the OUTBROKER Admin Web Dashboard.")
-            )
-        }
-        if (user.statusEnum == UserStatus.SUSPENDED) {
-            return Result.failure(IllegalStateException("This account is currently suspended."))
-        }
-        sessionManager.saveSession(user.id)
-        return Result.success(user)
-    }
-
-    suspend fun registerUser(
-        fullName: String,
-        email: String,
-        phone: String,
-        password: String,
-        role: UserRole,
-        city: String
-    ): Result<UserEntity> {
-        if (fullName.isBlank()) return Result.failure(IllegalArgumentException("Full name is required."))
-        if (!SecurityUtils.isValidEmail(email)) return Result.failure(IllegalArgumentException("Enter a valid email address."))
-        if (!SecurityUtils.isValidPhone(phone)) return Result.failure(IllegalArgumentException("Enter a valid 10-digit phone number."))
-        if (password.length < 6) return Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
-        if (role == UserRole.ADMIN) return Result.failure(SecurityException("Public registration cannot assign Admin role."))
-        if (userDao.getUserByEmail(email.trim()) != null) {
-            return Result.failure(IllegalArgumentException("An account with this email already exists."))
-        }
-
-        val entity = UserEntity(
-            fullName = fullName.trim(),
-            email = email.trim().lowercase(),
-            phone = phone.trim(),
-            passwordHash = SecurityUtils.hashPassword(password),
-            role = role.name,
-            city = city.ifBlank { "Bengaluru" },
-            otpVerified = true
-        )
-        val id = userDao.insertUser(entity)
-        interactionDao.insertNotification(
-            NotificationEntity(
-                userId = id,
-                title = "Welcome to OUTBROKER",
-                body = "Your ${role.label} account and phone OTP verification are complete.",
-                type = NotificationType.SYSTEM.name
-            )
-        )
-        sessionManager.saveSession(id)
-        return Result.success(entity.copy(id = id))
-    }
-
-    suspend fun resetPassword(email: String, newPassword: String): Result<Unit> {
-        if (!SecurityUtils.isValidEmail(email)) return Result.failure(IllegalArgumentException("Enter a valid email address."))
-        if (newPassword.length < 6) return Result.failure(IllegalArgumentException("New password must be at least 6 characters."))
-        val user = userDao.getUserByEmail(email.trim())
-            ?: return Result.failure(IllegalArgumentException("No account found with this email."))
-        userDao.updateUserPasswordHash(user.id, SecurityUtils.hashPassword(newPassword))
-        return Result.success(Unit)
-    }
+    // --- Authentication, Password Reset & Email/Phone OTP (Strictly Backend-Authoritative) ---
+    data class AuthSessionResult(
+        val user: UserEntity,
+        val smsProviderConfigured: Boolean,
+        val phoneVerificationNote: String?
+    )
 
     suspend fun logout() {
+        val refreshToken = sessionManager.getRefreshToken()
+        if (!refreshToken.isNullOrBlank()) {
+            runCatching {
+                val api = NetworkModule.createApi(sessionManager.getBackendBaseUrl())
+                api.logout(com.example.data.remote.RefreshTokenRequestDto(refreshToken))
+            }
+        }
         sessionManager.clearSession()
     }
 
@@ -188,15 +120,23 @@ class OutbrokerRepository(
     suspend fun getBackendBaseUrl(): String = sessionManager.getBackendBaseUrl()
 
     /**
-     * Authenticates against the live Spring Boot backend (/api/v1/auth/login), stores the
-     * CUSTOMER_APP JWT tokens in DataStore, and synchronizes the customer profile into Room.
-     * Falls back to local Room authentication only when the server is unreachable (IOException).
+     * Authenticates strictly against the Spring Boot backend (/api/v1/auth/login), stores encrypted
+     * CUSTOMER_APP JWT tokens in DataStore via Google Tink AEAD, and caches the profile in Room.
+     * Local/offline password login and demo quick-login have been removed.
      */
-    suspend fun loginWithBackend(email: String, password: String): Result<Pair<UserEntity, Boolean>> {
+    suspend fun loginWithBackend(email: String, password: String): Result<AuthSessionResult> {
+        val cleanEmail = email.trim()
+        if (!SecurityUtils.isValidEmail(cleanEmail)) {
+            return Result.failure(IllegalArgumentException("Enter a valid email address."))
+        }
+        if (password.isBlank()) {
+            return Result.failure(IllegalArgumentException("Password is required."))
+        }
+
         val baseUrl = sessionManager.getBackendBaseUrl()
         return try {
-            val api = com.example.data.remote.NetworkModule.createApi(baseUrl)
-            val response = api.login(com.example.data.remote.LoginRequestDto(email.trim(), password))
+            val api = NetworkModule.createApi(baseUrl)
+            val response = api.login(com.example.data.remote.LoginRequestDto(cleanEmail, password))
             val envelope = response.body()
             if (response.isSuccessful && envelope != null && envelope.success && envelope.data?.user != null) {
                 val auth = envelope.data
@@ -209,25 +149,28 @@ class OutbrokerRepository(
                     )
                 }
                 sessionManager.saveBackendTokens(auth.accessToken, auth.refreshToken)
-                val localUser = upsertLocalUserFromRemote(remoteUser, password)
+                val localUser = upsertLocalUserFromRemote(remoteUser)
                 sessionManager.saveSession(localUser.id)
-                Result.success(localUser to true)
-            } else if (response.code() == 401 || response.code() == 403) {
-                Result.failure(
-                    SecurityException(envelope?.message ?: "Invalid credentials or account restricted.")
+                Result.success(
+                    AuthSessionResult(
+                        user = localUser,
+                        smsProviderConfigured = auth.smsProviderConfigured,
+                        phoneVerificationNote = auth.phoneVerificationNote
+                    )
                 )
             } else {
-                login(email, password).map { it to false }
+                Result.failure(buildBackendAuthError(response, "Invalid email or password."))
             }
         } catch (_: IOException) {
-            login(email, password).map { it to false }
+            Result.failure(
+                IOException("Cannot reach the OUTBROKER server at $baseUrl. Check your connection and backend URL.")
+            )
         }
     }
 
     /**
-     * Registers a customer account (TENANT, BUYER, OWNER, SELLER, or BROKER) against the live
-     * Spring Boot backend (/api/v1/auth/register), storing CUSTOMER_APP JWT tokens and caching
-     * the profile in Room. Falls back to local Room registration when offline.
+     * Registers a customer account strictly through the Spring Boot backend (/api/v1/auth/register).
+     * Enforces >=8 characters with at least one letter and one digit. Never fakes phone or email verification.
      */
     suspend fun registerUserWithBackend(
         fullName: String,
@@ -236,13 +179,28 @@ class OutbrokerRepository(
         password: String,
         role: UserRole,
         city: String
-    ): Result<Pair<UserEntity, Boolean>> {
+    ): Result<AuthSessionResult> {
+        if (fullName.trim().length < 2) {
+            return Result.failure(IllegalArgumentException("Full name must be at least 2 characters."))
+        }
+        if (!SecurityUtils.isValidEmail(email)) {
+            return Result.failure(IllegalArgumentException("Enter a valid email address."))
+        }
+        if (!SecurityUtils.isValidPhone(phone)) {
+            return Result.failure(IllegalArgumentException("Enter a valid 10-digit mobile number."))
+        }
+        if (!SecurityUtils.isValidCustomerPassword(password)) {
+            return Result.failure(
+                IllegalArgumentException("Password must be at least 8 characters and include at least one letter and one digit.")
+            )
+        }
         if (role == UserRole.ADMIN) {
             return Result.failure(SecurityException("Public registration cannot assign Admin role."))
         }
+
         val baseUrl = sessionManager.getBackendBaseUrl()
         return try {
-            val api = com.example.data.remote.NetworkModule.createApi(baseUrl)
+            val api = NetworkModule.createApi(baseUrl)
             val response = api.register(
                 com.example.data.remote.RegisterRequestDto(
                     fullName = fullName.trim(),
@@ -257,22 +215,166 @@ class OutbrokerRepository(
             if (response.isSuccessful && envelope != null && envelope.success && envelope.data?.user != null) {
                 val auth = envelope.data
                 sessionManager.saveBackendTokens(auth.accessToken, auth.refreshToken)
-                val localUser = upsertLocalUserFromRemote(auth.user, password)
+                val localUser = upsertLocalUserFromRemote(auth.user)
                 sessionManager.saveSession(localUser.id)
-                Result.success(localUser to true)
-            } else if (response.code() in 400..499) {
-                Result.failure(IllegalArgumentException(envelope?.message ?: "Registration rejected (HTTP ${response.code()})."))
+                Result.success(
+                    AuthSessionResult(
+                        user = localUser,
+                        smsProviderConfigured = auth.smsProviderConfigured,
+                        phoneVerificationNote = auth.phoneVerificationNote
+                    )
+                )
             } else {
-                registerUser(fullName, email, phone, password, role, city).map { it to false }
+                Result.failure(buildBackendAuthError(response, "Registration rejected (HTTP ${response.code()})."))
             }
         } catch (_: IOException) {
-            registerUser(fullName, email, phone, password, role, city).map { it to false }
+            Result.failure(
+                IOException("Cannot reach the OUTBROKER server at $baseUrl. Registration requires a live backend connection.")
+            )
+        }
+    }
+
+    suspend fun requestPasswordReset(email: String): Result<String> {
+        val cleanEmail = email.trim().lowercase()
+        if (!SecurityUtils.isValidEmail(cleanEmail)) {
+            return Result.failure(IllegalArgumentException("Enter a valid email address."))
+        }
+        val baseUrl = sessionManager.getBackendBaseUrl()
+        return try {
+            val api = NetworkModule.createApi(baseUrl)
+            val response = api.forgotPassword(com.example.data.remote.ForgotPasswordRequestDto(cleanEmail))
+            val envelope = response.body()
+            if (response.isSuccessful && envelope != null && envelope.success) {
+                val msg = envelope.data?.message?.takeIf { it.isNotBlank() } ?: envelope.message
+                Result.success(msg)
+            } else {
+                Result.failure(buildBackendAuthError(response, "Unable to request password reset code."))
+            }
+        } catch (_: IOException) {
+            Result.failure(IOException("Cannot reach the OUTBROKER server at $baseUrl."))
+        }
+    }
+
+    suspend fun confirmPasswordReset(email: String, code: String, newPassword: String): Result<String> {
+        val cleanEmail = email.trim().lowercase()
+        val cleanCode = code.trim()
+        if (!SecurityUtils.isValidEmail(cleanEmail)) {
+            return Result.failure(IllegalArgumentException("Enter a valid email address."))
+        }
+        if (cleanCode.length != 6 || !cleanCode.all { it.isDigit() }) {
+            return Result.failure(IllegalArgumentException("Enter the 6-digit numeric reset code."))
+        }
+        if (!SecurityUtils.isValidCustomerPassword(newPassword)) {
+            return Result.failure(
+                IllegalArgumentException("New password must be at least 8 characters and include at least one letter and one digit.")
+            )
+        }
+
+        val baseUrl = sessionManager.getBackendBaseUrl()
+        return try {
+            val api = NetworkModule.createApi(baseUrl)
+            val response = api.resetPassword(
+                com.example.data.remote.ResetPasswordRequestDto(
+                    email = cleanEmail,
+                    code = cleanCode,
+                    newPassword = newPassword
+                )
+            )
+            val envelope = response.body()
+            if (response.isSuccessful && envelope != null && envelope.success) {
+                Result.success(envelope.message.ifBlank { "Password reset successful. Please sign in." })
+            } else {
+                Result.failure(buildBackendAuthError(response, "Invalid or expired reset code."))
+            }
+        } catch (_: IOException) {
+            Result.failure(IOException("Cannot reach the OUTBROKER server at $baseUrl."))
+        }
+    }
+
+    suspend fun sendEmailOtp(): Result<com.example.data.remote.OtpDispatchDto> {
+        val token = sessionManager.getAccessToken()
+            ?: return Result.failure(IllegalStateException("Please sign in to request an email verification OTP."))
+        val baseUrl = sessionManager.getBackendBaseUrl()
+        return try {
+            val api = NetworkModule.createApi(baseUrl)
+            val response = api.sendEmailOtp("Bearer $token")
+            val envelope = response.body()
+            if (response.isSuccessful && envelope != null && envelope.success && envelope.data != null) {
+                Result.success(envelope.data)
+            } else {
+                Result.failure(buildBackendAuthError(response, "Could not send email verification code."))
+            }
+        } catch (_: IOException) {
+            Result.failure(IOException("Cannot reach the OUTBROKER server at $baseUrl."))
+        }
+    }
+
+    suspend fun verifyEmailOtp(code: String): Result<UserEntity> {
+        val cleanCode = code.trim()
+        if (cleanCode.length != 6 || !cleanCode.all { it.isDigit() }) {
+            return Result.failure(IllegalArgumentException("Enter the 6-digit numeric OTP sent to your email."))
+        }
+        val token = sessionManager.getAccessToken()
+            ?: return Result.failure(IllegalStateException("Please sign in to verify your email address."))
+        val baseUrl = sessionManager.getBackendBaseUrl()
+        return try {
+            val api = NetworkModule.createApi(baseUrl)
+            val response = api.verifyEmailOtp(
+                "Bearer $token",
+                com.example.data.remote.VerifyEmailOtpRequestDto(cleanCode)
+            )
+            val envelope = response.body()
+            if (response.isSuccessful && envelope != null && envelope.success && envelope.data != null) {
+                val updatedUser = upsertLocalUserFromRemote(envelope.data)
+                sessionManager.saveSession(updatedUser.id)
+                Result.success(updatedUser)
+            } else {
+                Result.failure(buildBackendAuthError(response, "Invalid or expired email OTP code."))
+            }
+        } catch (_: IOException) {
+            Result.failure(IOException("Cannot reach the OUTBROKER server at $baseUrl."))
+        }
+    }
+
+    suspend fun requestPhoneOtpStatus(): Result<com.example.data.remote.PhoneVerificationStatusDto> {
+        val token = sessionManager.getAccessToken()
+            ?: return Result.failure(IllegalStateException("Please sign in to check phone verification status."))
+        val baseUrl = sessionManager.getBackendBaseUrl()
+        return try {
+            val api = NetworkModule.createApi(baseUrl)
+            val response = api.sendPhoneOtp("Bearer $token")
+            val envelope = response.body()
+            if (response.isSuccessful && envelope != null && envelope.success && envelope.data != null) {
+                Result.success(envelope.data)
+            } else {
+                Result.failure(buildBackendAuthError(response, "Phone OTP status check failed."))
+            }
+        } catch (_: IOException) {
+            Result.failure(IOException("Cannot reach the OUTBROKER server at $baseUrl."))
+        }
+    }
+
+    private fun <T> buildBackendAuthError(
+        response: retrofit2.Response<com.example.data.remote.ApiEnvelopeDto<T>>,
+        fallbackMessage: String
+    ): Exception {
+        val code = response.code()
+        val parsed = response.body()?.message?.takeIf { it.isNotBlank() }
+            ?: NetworkModule.parseErrorMessage(runCatching { response.errorBody()?.string() }.getOrNull())
+        if (code == 429) {
+            val retryAfter = response.headers()["Retry-After"]
+            val suffix = if (!retryAfter.isNullOrBlank()) " Retry after ${retryAfter}s." else ""
+            return IllegalStateException((parsed ?: "Too many authentication attempts.") + suffix)
+        }
+        val msg = parsed ?: fallbackMessage
+        return when (code) {
+            401, 403 -> SecurityException(msg)
+            else -> IllegalArgumentException(msg)
         }
     }
 
     private suspend fun upsertLocalUserFromRemote(
-        remote: com.example.data.remote.AuthUserDto,
-        rawPassword: String
+        remote: com.example.data.remote.AuthUserDto
     ): UserEntity {
         val existing = userDao.getUserByEmail(remote.email.trim())
         val roleName = runCatching { UserRole.valueOf(remote.role.uppercase()).name }.getOrDefault(UserRole.TENANT.name)
@@ -281,10 +383,13 @@ class OutbrokerRepository(
             val updated = existing.copy(
                 fullName = remote.fullName,
                 phone = remote.phone,
-                passwordHash = SecurityUtils.hashPassword(rawPassword),
+                passwordHash = "",
                 role = roleName,
                 status = statusName,
-                city = remote.city.ifBlank { existing.city }
+                city = remote.city.ifBlank { existing.city },
+                emailVerified = remote.emailVerified,
+                phoneVerified = remote.phoneVerified,
+                otpVerified = remote.emailVerified
             )
             userDao.updateUser(updated)
             updated
@@ -293,11 +398,13 @@ class OutbrokerRepository(
                 fullName = remote.fullName,
                 email = remote.email.trim().lowercase(),
                 phone = remote.phone,
-                passwordHash = SecurityUtils.hashPassword(rawPassword),
+                passwordHash = "",
                 role = roleName,
                 status = statusName,
                 city = remote.city.ifBlank { "Bengaluru" },
-                otpVerified = true
+                emailVerified = remote.emailVerified,
+                phoneVerified = remote.phoneVerified,
+                otpVerified = remote.emailVerified
             )
             val id = userDao.insertUser(created)
             created.copy(id = id)

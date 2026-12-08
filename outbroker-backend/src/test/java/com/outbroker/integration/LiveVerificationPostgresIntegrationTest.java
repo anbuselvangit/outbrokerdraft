@@ -157,6 +157,7 @@ class LiveVerificationPostgresIntegrationTest {
             u.setPasswordHash(passwordEncoder.encode("StrongPass#2026"));
             u.setRole(role);
             u.setStatus("ACTIVE");
+            u.setEmailVerified(true);
             u.setCity("Bengaluru");
             return userRepository.saveAndFlush(u);
         });

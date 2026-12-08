@@ -3,10 +3,13 @@ package com.outbroker.controller;
 import com.outbroker.common.ApiResponse;
 import com.outbroker.dto.VerificationDtos;
 import com.outbroker.service.PhotoVerificationService;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,6 +24,7 @@ import org.springframework.web.multipart.MultipartFile;
  * User identity is always extracted from the authenticated JWT principal, never from request fields.
  */
 @RestController
+@Validated
 @RequestMapping("/api/v1/properties")
 public class GpsVerificationController {
 
@@ -45,8 +49,14 @@ public class GpsVerificationController {
     public ResponseEntity<ApiResponse<VerificationDtos.VerificationUploadResult>> verifyPhotoGps(
             @PathVariable Long propertyId,
             @RequestPart("photo") MultipartFile photo,
-            @RequestParam("latitude") Double latitude,
-            @RequestParam("longitude") Double longitude,
+            @RequestParam("latitude")
+            @DecimalMin(value = "-90.0", message = "Latitude must be between -90 and 90")
+            @DecimalMax(value = "90.0", message = "Latitude must be between -90 and 90")
+            Double latitude,
+            @RequestParam("longitude")
+            @DecimalMin(value = "-180.0", message = "Longitude must be between -180 and 180")
+            @DecimalMax(value = "180.0", message = "Longitude must be between -180 and 180")
+            Double longitude,
             @RequestParam("accuracy") Double accuracy,
             @RequestParam("capturedAt") Long capturedAtEpochMillis,
             @RequestParam(value = "isMock", defaultValue = "false") boolean isMock,

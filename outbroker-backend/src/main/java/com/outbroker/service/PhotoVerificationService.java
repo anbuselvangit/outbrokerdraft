@@ -196,6 +196,13 @@ public class PhotoVerificationService {
             boolean isMockLocation,
             String nonce
     ) {
+        if (capturedLat != null && (!Double.isFinite(capturedLat) || capturedLat < -90.0 || capturedLat > 90.0)) {
+            throw new ApiExceptions.BadRequestException("Latitude must be a finite number between -90 and 90.");
+        }
+        if (capturedLng != null && (!Double.isFinite(capturedLng) || capturedLng < -180.0 || capturedLng > 180.0)) {
+            throw new ApiExceptions.BadRequestException("Longitude must be a finite number between -180 and 180.");
+        }
+
         User owner = requireActiveUser(userId);
         Property property = requireProperty(propertyId);
         if (!property.getOwnerId().equals(owner.getId())) {

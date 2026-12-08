@@ -5,16 +5,18 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.OutbrokerDatabase
 import com.example.data.local.SessionManager
+import com.example.data.local.TinkAeadTokenEncryptor
 import com.example.data.model.DocumentType
 import com.example.data.model.DocumentVerificationStatus
 import com.example.data.model.GpsVerificationResult
 import com.example.data.model.ListingPurpose
-import com.example.data.model.PhotoVerificationStatus
 import com.example.data.model.PropertyEntity
 import com.example.data.model.PropertyStatus
+import com.example.data.model.UserEntity
 import com.example.data.model.UserRole
 import com.example.data.repository.DeviceGpsReading
 import com.example.data.repository.OutbrokerRepository
+import com.example.data.repository.SecurityUtils
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -36,14 +38,50 @@ class OutbrokerAuditTest {
     private lateinit var db: OutbrokerDatabase
     private lateinit var repo: OutbrokerRepository
 
+    private var ownerFixtureId: Long = 0L
+    private var tenantFixtureId: Long = 0L
+    private var adminFixtureId: Long = 0L
+
     @Before
     fun setUp() = runBlocking {
         context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, OutbrokerDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repo = OutbrokerRepository(db, SessionManager(context))
+        repo = OutbrokerRepository(db, SessionManager(context, TinkAeadTokenEncryptor.forInMemoryTesting()))
         repo.initializeDatabase()
+
+        // Insert isolated test-only fixtures (production DatabaseSeeder seeds zero accounts)
+        ownerFixtureId = db.userDao().insertUser(
+            UserEntity(
+                fullName = "Audit Owner",
+                email = "audit.owner@example.test",
+                phone = "+919900000001",
+                role = UserRole.OWNER.name,
+                city = "Bengaluru",
+                emailVerified = true
+            )
+        )
+        tenantFixtureId = db.userDao().insertUser(
+            UserEntity(
+                fullName = "Audit Tenant",
+                email = "audit.tenant@example.test",
+                phone = "+919900000002",
+                role = UserRole.TENANT.name,
+                city = "Bengaluru",
+                emailVerified = true
+            )
+        )
+        adminFixtureId = db.userDao().insertUser(
+            UserEntity(
+                fullName = "Audit Admin",
+                email = "audit.admin@example.test",
+                phone = "+919900000003",
+                role = UserRole.ADMIN.name,
+                city = "Bengaluru",
+                emailVerified = true
+            )
+        )
     }
 
     @After
@@ -51,9 +89,9 @@ class OutbrokerAuditTest {
         db.close()
     }
 
-    private suspend fun ownerUser() = db.userDao().getUserByEmail("owner@outbroker.in")!!
-    private suspend fun adminUser() = db.userDao().getUserByEmail("admin@outbroker.in")!!
-    private suspend fun tenantUser() = db.userDao().getUserByEmail("tenant@outbroker.in")!!
+    private suspend fun ownerUser() = db.userDao().getUserById(ownerFixtureId)!!
+    private suspend fun adminUser() = db.userDao().getUserById(adminFixtureId)!!
+    private suspend fun tenantUser() = db.userDao().getUserById(tenantFixtureId)!!
 
     private fun sampleDraft(ownerId: Long): PropertyEntity = PropertyEntity(
         ownerId = ownerId,
@@ -81,7 +119,6 @@ class OutbrokerAuditTest {
         val owner = ownerUser()
         val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), listOf("drawable:apartment"), listOf("Lift")).getOrThrow()
 
-        // ~12 meters north of registered coordinate, ±8m accuracy, non-mock
         val reading = DeviceGpsReading(
             latitude = 12.971710,
             longitude = 77.594600,
@@ -102,14 +139,12 @@ class OutbrokerAuditTest {
         assertNotNull(eval.distanceMeters)
         assertTrue(eval.distanceMeters!! < 50.0)
 
-        // Local Room DB must NOT be marked verified without an authoritative Spring Boot server response
         val prop = db.propertyDao().getPropertyById(propId)!!
         assertFalse(prop.locationVerified)
     }
 
     @Test
     fun test02_gpsPhotoOutsideGeofenceIsRejectedByParityEngine() = runBlocking {
-        // ~155 meters away from registered coordinate
         val farReading = DeviceGpsReading(
             latitude = 12.973000,
             longitude = 77.594600,
@@ -134,7 +169,7 @@ class OutbrokerAuditTest {
         val poorAccReading = DeviceGpsReading(
             latitude = 12.971605,
             longitude = 77.594605,
-            accuracyMeters = 38.0f, // > 20m configured threshold
+            accuracyMeters = 38.0f,
             isMock = false
         )
         val eval = com.example.data.repository.GeofenceEngine.evaluateLocation(
@@ -207,7 +242,6 @@ class OutbrokerAuditTest {
             createdAt = now - 10_000L
         )
 
-        // Second attempt immediately at the property (10 km jump in ~10s => ~1000 m/s >> 45 m/s)
         val jumpEval = com.example.data.repository.GeofenceEngine.evaluateLocation(
             registeredLat = 12.971600,
             registeredLng = 77.594600,
@@ -253,7 +287,6 @@ class OutbrokerAuditTest {
         assertEquals(PropertyStatus.PENDING_APPROVAL, db.propertyDao().getPropertyById(propId)!!.statusEnum)
         assertFalse(db.propertyDao().observeAllApprovedProperties().first().any { it.id == propId })
 
-        // C2: Local Android client must NEVER be able to approve a property (even with a spoofed Admin entity)
         val localApprove = repo.adminDecideProperty(admin, propId, PropertyStatus.APPROVED, "Local bypass attempt")
         assertTrue(localApprove.isFailure)
         assertTrue(localApprove.exceptionOrNull() is SecurityException)
@@ -280,7 +313,6 @@ class OutbrokerAuditTest {
         assertTrue(localChanges.isFailure)
         assertTrue(localChanges.exceptionOrNull() is SecurityException)
 
-        // Property must remain strictly PENDING_APPROVAL until Spring Boot Admin Web approves it
         val unchanged = db.propertyDao().getPropertyById(propId)!!
         assertEquals(PropertyStatus.PENDING_APPROVAL, unchanged.statusEnum)
         assertFalse(db.propertyDao().observeAllApprovedProperties().first().any { it.id == propId })
@@ -291,7 +323,6 @@ class OutbrokerAuditTest {
         val owner = ownerUser()
         val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), emptyList(), emptyList()).getOrThrow()
 
-        // Simulate a backend-synced APPROVED listing in local cache
         val submitted = db.propertyDao().getPropertyById(propId)!!
         db.propertyDao().updateProperty(submitted.copy(status = PropertyStatus.APPROVED.name, verifiedBadge = true))
 
@@ -305,7 +336,7 @@ class OutbrokerAuditTest {
         assertFalse(reloaded.locationVerified)
 
         val history = db.verificationDao().observeAllLocationHistory().first().filter { it.propertyId == propId }
-        assertEquals(2, history.size) // initial + modified coordinates
+        assertEquals(2, history.size)
     }
 
     @Test
@@ -315,26 +346,20 @@ class OutbrokerAuditTest {
         val admin = adminUser()
         val propId = repo.submitNewProperty(owner, sampleDraft(owner.id), emptyList(), emptyList()).getOrThrow()
 
-        // Invalid MIME rejected
         val badMime = repo.uploadPropertyDocument(owner, propId, DocumentType.OWNERSHIP_DEED, "malware.exe", "application/x-msdownload", 1024L, "content://doc/bad")
         assertTrue(badMime.isFailure)
 
-        // Oversized (> 5 MB) rejected
         val tooBig = repo.uploadPropertyDocument(owner, propId, DocumentType.OWNERSHIP_DEED, "huge.pdf", "application/pdf", 6L * 1024L * 1024L, "content://doc/huge")
         assertTrue(tooBig.isFailure)
 
-        // Valid PDF accepted
         val docId = repo.uploadPropertyDocument(owner, propId, DocumentType.OWNERSHIP_DEED, "title_deed.pdf", "application/pdf", 512_000L, "content://doc/deed.pdf").getOrThrow()
 
-        // Tenant blocked from accessing private documents (RBAC)
         val tenantAccess = repo.getPrivateDocumentsAuthorized(tenant, propId)
         assertTrue(tenantAccess.isFailure)
         assertTrue(tenantAccess.exceptionOrNull() is SecurityException)
 
-        // Owner allowed to read their own uploaded document metadata
         assertEquals(1, repo.getPrivateDocumentsAuthorized(owner, propId).getOrThrow().size)
 
-        // C2: Android client cannot locally mark a document verified — backend Admin Web Dashboard only
         val localDocVerify = repo.adminVerifyDocument(admin, docId, DocumentVerificationStatus.APPROVED, "Local bypass")
         assertTrue(localDocVerify.isFailure)
         assertTrue(localDocVerify.exceptionOrNull() is SecurityException)
@@ -342,29 +367,17 @@ class OutbrokerAuditTest {
     }
 
     @Test
-    fun test12_registrationDuplicateCheckSuspendBlockAndPasswordReset() = runBlocking {
+    fun test12_customerPasswordPolicyAndAdminToggleIsolation() = runBlocking {
         val admin = adminUser()
+        val tenant = tenantUser()
 
-        val reg = repo.registerUser("Priya Nair", "priya.audit@outbroker.in", "9876543210", "SecurePass1", UserRole.BUYER, "Bengaluru")
-        assertTrue(reg.isSuccess)
-        val user = reg.getOrThrow()
+        // Password policy: >=8 chars, at least one letter and one digit
+        assertFalse(SecurityUtils.isValidCustomerPassword("Short1"))
+        assertFalse(SecurityUtils.isValidCustomerPassword("lettersonly"))
+        assertFalse(SecurityUtils.isValidCustomerPassword("12345678"))
+        assertTrue(SecurityUtils.isValidCustomerPassword("SecurePass1"))
 
-        // Duplicate email blocked
-        val dup = repo.registerUser("Priya Copy", "priya.audit@outbroker.in", "9876543211", "SecurePass1", UserRole.BUYER, "Bengaluru")
-        assertTrue(dup.isFailure)
-
-        // Self-registration as Admin blocked
-        val selfAdmin = repo.registerUser("Hacker", "fakeadmin@outbroker.in", "9876543212", "SecurePass1", UserRole.ADMIN, "Bengaluru")
-        assertTrue(selfAdmin.isFailure)
-
-        // Password reset updates credentials
-        repo.resetPassword("priya.audit@outbroker.in", "NewStrongPass2").getOrThrow()
-        assertTrue(repo.login("priya.audit@outbroker.in", "SecurePass1").isFailure)
-        assertTrue(repo.login("priya.audit@outbroker.in", "NewStrongPass2").isSuccess)
-
-        // Local client cannot toggle user suspension; backend sync enforces SUSPENDED status
-        assertTrue(repo.adminToggleUserStatus(admin, user.id, "Local bypass").isFailure)
-        db.userDao().updateUserStatus(user.id, "SUSPENDED")
-        assertTrue(repo.login("priya.audit@outbroker.in", "NewStrongPass2").isFailure)
+        // Local client cannot toggle user suspension
+        assertTrue(repo.adminToggleUserStatus(admin, tenant.id, "Local bypass").isFailure)
     }
 }

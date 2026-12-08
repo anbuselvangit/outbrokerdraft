@@ -23,9 +23,23 @@ object NetworkModule {
         )
     )
 
+    private val genericErrorEnvelopeAdapter = moshi.adapter<ApiEnvelopeDto<Any>>(
+        Types.newParameterizedType(
+            ApiEnvelopeDto::class.java,
+            Any::class.java
+        )
+    )
+
     fun parseVerificationUploadErrorEnvelope(rawJson: String?): ApiEnvelopeDto<VerificationUploadResponseDto>? {
         if (rawJson.isNullOrBlank()) return null
         return runCatching { verificationErrorEnvelopeAdapter.fromJson(rawJson) }.getOrNull()
+    }
+
+    fun parseErrorMessage(rawJson: String?): String? {
+        if (rawJson.isNullOrBlank()) return null
+        return runCatching { genericErrorEnvelopeAdapter.fromJson(rawJson)?.message }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
     }
 
     fun normalizeBaseUrl(rawUrl: String): String {

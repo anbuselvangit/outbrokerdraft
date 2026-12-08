@@ -12,7 +12,14 @@ import kotlinx.coroutines.flow.map
 
 private val Context.sessionDataStore by preferencesDataStore(name = "outbroker_session")
 
-class SessionManager(private val context: Context) {
+/**
+ * Persists customer session state in DataStore with Google Tink AEAD (AES256-GCM) encryption
+ * backed by Android Keystore for access and refresh tokens. Plaintext tokens are never written to disk.
+ */
+class SessionManager(
+    private val context: Context,
+    private val tokenEncryptor: TokenEncryptor = TinkAeadTokenEncryptor.forAndroidKeystore(context)
+) {
     companion object {
         private val KEY_ACTIVE_USER_ID = longPreferencesKey("active_user_id")
         private val KEY_BACKEND_BASE_URL = stringPreferencesKey("backend_base_url")
@@ -29,16 +36,34 @@ class SessionManager(private val context: Context) {
     }
 
     val accessTokenFlow: Flow<String?> = context.sessionDataStore.data.map { prefs ->
-        prefs[KEY_CUSTOMER_ACCESS_TOKEN]?.takeIf { it.isNotBlank() }
+        prefs[KEY_CUSTOMER_ACCESS_TOKEN]
+            ?.takeIf { it.isNotBlank() }
+            ?.let { tokenEncryptor.decrypt(it) }
+            ?.takeIf { it.isNotBlank() }
     }
 
     val refreshTokenFlow: Flow<String?> = context.sessionDataStore.data.map { prefs ->
-        prefs[KEY_CUSTOMER_REFRESH_TOKEN]?.takeIf { it.isNotBlank() }
+        prefs[KEY_CUSTOMER_REFRESH_TOKEN]
+            ?.takeIf { it.isNotBlank() }
+            ?.let { tokenEncryptor.decrypt(it) }
+            ?.takeIf { it.isNotBlank() }
     }
 
     suspend fun getBackendBaseUrl(): String = backendBaseUrlFlow.first()
     suspend fun getAccessToken(): String? = accessTokenFlow.first()
     suspend fun getRefreshToken(): String? = refreshTokenFlow.first()
+
+    internal suspend fun getRawStoredAccessToken(): String? =
+        context.sessionDataStore.data.map { it[KEY_CUSTOMER_ACCESS_TOKEN] }.first()
+
+    internal suspend fun getRawStoredRefreshToken(): String? =
+        context.sessionDataStore.data.map { it[KEY_CUSTOMER_REFRESH_TOKEN] }.first()
+
+    internal suspend fun writeRawCorruptedAccessTokenForTesting(rawValue: String) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[KEY_CUSTOMER_ACCESS_TOKEN] = rawValue
+        }
+    }
 
     suspend fun saveBackendBaseUrl(baseUrl: String) {
         val cleaned = baseUrl.trim().ifBlank { BuildConfig.OUTBROKER_API_BASE_URL }
@@ -54,9 +79,11 @@ class SessionManager(private val context: Context) {
     }
 
     suspend fun saveBackendTokens(accessToken: String, refreshToken: String) {
+        val encryptedAccess = tokenEncryptor.encrypt(accessToken)
+        val encryptedRefresh = tokenEncryptor.encrypt(refreshToken)
         context.sessionDataStore.edit { prefs ->
-            prefs[KEY_CUSTOMER_ACCESS_TOKEN] = accessToken
-            prefs[KEY_CUSTOMER_REFRESH_TOKEN] = refreshToken
+            prefs[KEY_CUSTOMER_ACCESS_TOKEN] = encryptedAccess
+            prefs[KEY_CUSTOMER_REFRESH_TOKEN] = encryptedRefresh
         }
     }
 

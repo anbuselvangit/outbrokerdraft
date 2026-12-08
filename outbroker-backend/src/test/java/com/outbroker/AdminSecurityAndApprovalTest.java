@@ -237,6 +237,7 @@ class AdminSecurityAndApprovalTest {
         seller.setEmail("seller@outbroker.in");
         seller.setRole("SELLER");
         seller.setStatus("ACTIVE");
+        seller.setEmailVerified(true);
 
         when(userRepository.findById(42L)).thenReturn(Optional.of(seller));
         when(propertyRepository.findByOwnerIdAndClientSubmissionId(42L, "sub-uuid-001")).thenReturn(Optional.empty());

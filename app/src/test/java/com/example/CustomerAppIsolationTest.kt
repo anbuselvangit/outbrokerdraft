@@ -12,6 +12,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.OutbrokerDatabase
 import com.example.data.local.SessionManager
+import com.example.data.local.TinkAeadTokenEncryptor
 import com.example.data.model.UserEntity
 import com.example.data.model.UserRole
 import com.example.data.repository.OutbrokerRepository
@@ -20,6 +21,7 @@ import com.example.ui.screens.ProfileAndRoleHubScreen
 import com.example.ui.theme.OutbrokerTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -45,7 +47,7 @@ class CustomerAppIsolationTest {
         db = Room.inMemoryDatabaseBuilder(context, OutbrokerDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repo = OutbrokerRepository(db, SessionManager(context))
+        repo = OutbrokerRepository(db, SessionManager(context, TinkAeadTokenEncryptor.forInMemoryTesting()))
         repo.initializeDatabase()
     }
 
@@ -55,54 +57,52 @@ class CustomerAppIsolationTest {
     }
 
     @Test
-    fun authGateway_showsOnlyTenantBuyerOwner_andHidesAdminCompletely() {
+    fun authGateway_hasNoQuickDemoButtons_andExcludesAdminFromRegistration() {
         composeRule.setContent {
             OutbrokerTheme {
                 AuthGatewayScreen(
-                    pendingOtp = null,
                     onLogin = { _, _, _ -> },
-                    onQuickRoleLogin = {},
-                    onBeginRegister = { _, _, _, _, _, _, _ -> },
-                    onVerifyOtp = { _, _ -> },
-                    onCancelOtp = {},
-                    onResetPassword = { _, _, _, _ -> },
+                    onRegister = { _, _, _, _, _, _, _ -> },
+                    onOpenForgotPassword = {},
                     onOpenBlueprint = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("quick_role_tenant").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_role_buyer").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_role_owner").performScrollTo().assertIsDisplayed()
+        // All quick demo role buttons have been removed
+        composeRule.onNodeWithTag("quick_role_tenant").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_role_buyer").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_role_owner").assertDoesNotExist()
         composeRule.onNodeWithTag("quick_role_admin").assertDoesNotExist()
 
-        // Registration tab must also only list Tenant, Buyer, Owner (no Admin option)
-        composeRule.onNodeWithText("Create Account").performScrollTo().performClick()
+        // Registration tab must only list customer roles (no Admin option)
+        composeRule.onNodeWithTag("auth_tab_create_account").performClick()
         composeRule.waitForIdle()
-        assertTrue(composeRule.onAllNodesWithText("Tenant").fetchSemanticsNodes().size >= 2)
-        assertTrue(composeRule.onAllNodesWithText("Buyer").fetchSemanticsNodes().size >= 2)
-        assertTrue(composeRule.onAllNodesWithText("Owner").fetchSemanticsNodes().size >= 2)
+        assertTrue(composeRule.onAllNodesWithText("Tenant").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Buyer").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Owner").fetchSemanticsNodes().isNotEmpty())
         composeRule.onNodeWithText("Admin").assertDoesNotExist()
     }
 
     @Test
-    fun profileHub_showsOnlyCustomerRoleSwitchers_andExcludesAdmin() {
+    fun profileHub_showsHonestVerificationStatus_andExcludesDemoRoleSwitchers() {
         val sampleTenant = UserEntity(
             id = 1L,
             fullName = "Aarav Tenant",
-            email = "tenant@outbroker.in",
+            email = "aarav.test@outbroker.in",
             phone = "+91 9876543210",
-            passwordHash = "hash",
             role = UserRole.TENANT.name,
-            city = "Bengaluru"
+            city = "Bengaluru",
+            emailVerified = false,
+            phoneVerified = false
         )
 
         composeRule.setContent {
             OutbrokerTheme {
                 ProfileAndRoleHubScreen(
                     user = sampleTenant,
-                    onSwitchRoleAccount = {},
+                    onOpenEmailVerification = {},
                     onOpenBlueprint = {},
                     onLogout = {}
                 )
@@ -110,24 +110,29 @@ class CustomerAppIsolationTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("switch_role_buyer").assertIsDisplayed()
-        composeRule.onNodeWithTag("switch_role_owner").assertIsDisplayed()
+        composeRule.onNodeWithTag("switch_role_buyer").assertDoesNotExist()
+        composeRule.onNodeWithTag("switch_role_owner").assertDoesNotExist()
         composeRule.onNodeWithTag("switch_role_admin").assertDoesNotExist()
+        composeRule.onNodeWithTag("profile_verify_email_button").performScrollTo().assertIsDisplayed()
     }
 
     @Test
-    fun repository_blocksAdminLoginAndQuickDemoLogin_onCustomerApp() = runBlocking {
-        val adminCredLogin = repo.login("admin@outbroker.in", "Outbroker@123")
-        assertTrue("Admin password login must be blocked on customer Android app", adminCredLogin.isFailure)
-        assertTrue(adminCredLogin.exceptionOrNull() is SecurityException)
+    fun repository_removedQuickDemoAndLocalAuth_andBlocksAdminSelfRegistration() = runBlocking {
+        val methods = OutbrokerRepository::class.java.declaredMethods.map { it.name }
+        assertFalse("quickDemoLogin must be permanently removed", methods.contains("quickDemoLogin"))
+        assertFalse("Local-only login() must be permanently removed", methods.contains("login"))
+        assertFalse("Local-only resetPassword() must be permanently removed", methods.contains("resetPassword"))
 
-        val adminQuickLogin = repo.quickDemoLogin("admin@outbroker.in")
-        assertTrue("Admin quick demo login must be blocked on customer Android app", adminQuickLogin.isFailure)
-        assertTrue(adminQuickLogin.exceptionOrNull() is SecurityException)
-
-        // Customer roles still work normally
-        val tenantLogin = repo.login("tenant@outbroker.in", "Outbroker@123")
-        assertTrue("Tenant login must succeed on customer Android app", tenantLogin.isSuccess)
+        val adminReg = repo.registerUserWithBackend(
+            fullName = "Blocked Admin",
+            email = "admin.block@outbroker.in",
+            phone = "9876543210",
+            password = "StrongPass1",
+            role = UserRole.ADMIN,
+            city = "Bengaluru"
+        )
+        assertTrue("Public registration cannot assign Admin role", adminReg.isFailure)
+        assertTrue(adminReg.exceptionOrNull() is SecurityException)
     }
 
     @Test
@@ -164,7 +169,17 @@ class CustomerAppIsolationTest {
         assertTrue("BUYER must be a customer role", UserRole.BUYER.isCustomerRole)
         assertTrue("ADMIN must NOT be a customer role", !UserRole.ADMIN.isCustomerRole)
 
-        val owner = repo.login("owner@outbroker.in", "Outbroker@123").getOrThrow()
+        val ownerId = db.userDao().insertUser(
+            UserEntity(
+                fullName = "Test Owner",
+                email = "owner.fixture@outbroker.in",
+                phone = "+919900112233",
+                role = UserRole.OWNER.name,
+                city = "Bengaluru",
+                emailVerified = true
+            )
+        )
+        val owner = db.userDao().getUserById(ownerId)!!
         val draft = com.example.data.model.PropertyEntity(
             ownerId = owner.id,
             title = "Whitefield Direct Owner Flat",

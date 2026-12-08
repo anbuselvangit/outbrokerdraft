@@ -10,6 +10,10 @@ import java.time.Instant;
 public final class AuthDtos {
     private AuthDtos() {}
 
+    public static final String CUSTOMER_PASSWORD_REGEX = "^(?=.*[A-Za-z])(?=.*\\d).{8,100}$";
+    public static final String CUSTOMER_PASSWORD_MESSAGE =
+            "Password must be at least 8 characters and contain at least one letter and one digit";
+
     public record RegisterRequest(
             @NotBlank(message = "Full name is required")
             @Size(min = 2, max = 120, message = "Full name must be between 2 and 120 characters")
@@ -25,7 +29,8 @@ public final class AuthDtos {
             String phone,
 
             @NotBlank(message = "Password is required")
-            @Size(min = 6, max = 100, message = "Password must be at least 6 characters")
+            @Size(min = 8, max = 100, message = CUSTOMER_PASSWORD_MESSAGE)
+            @Pattern(regexp = CUSTOMER_PASSWORD_REGEX, message = CUSTOMER_PASSWORD_MESSAGE)
             String password,
 
             @NotBlank(message = "Role is required")
@@ -69,8 +74,15 @@ public final class AuthDtos {
             String resetCode,
 
             @NotBlank(message = "New password is required")
-            @Size(min = 6, max = 100, message = "New password must be at least 6 characters")
+            @Size(min = 8, max = 100, message = CUSTOMER_PASSWORD_MESSAGE)
+            @Pattern(regexp = CUSTOMER_PASSWORD_REGEX, message = CUSTOMER_PASSWORD_MESSAGE)
             String newPassword
+    ) {}
+
+    public record VerifyEmailOtpRequest(
+            @NotBlank(message = "Verification code is required")
+            @Pattern(regexp = "^[0-9]{6}$", message = "OTP code must be 6 digits")
+            String otpCode
     ) {}
 
     public record UpdateProfileRequest(
@@ -92,7 +104,8 @@ public final class AuthDtos {
             String currentPassword,
 
             @NotBlank(message = "New password is required")
-            @Size(min = 6, max = 100, message = "New password must be at least 6 characters")
+            @Size(min = 8, max = 100, message = CUSTOMER_PASSWORD_MESSAGE)
+            @Pattern(regexp = CUSTOMER_PASSWORD_REGEX, message = CUSTOMER_PASSWORD_MESSAGE)
             String newPassword
     ) {}
 
@@ -113,12 +126,35 @@ public final class AuthDtos {
             String accessToken,
             String refreshToken,
             String tokenType,
-            UserProfileResponse user
-    ) {}
+            UserProfileResponse user,
+            boolean smsProviderConfigured,
+            String phoneVerificationNote
+    ) {
+        public AuthTokenResponse(
+                String accessToken,
+                String refreshToken,
+                String tokenType,
+                UserProfileResponse user
+        ) {
+            this(accessToken, refreshToken, tokenType, user, false, null);
+        }
+    }
 
     public record PasswordResetInitResponse(
             String message,
-            long expiresInSeconds,
-            String devPreviewCode
+            long expiresInSeconds
+    ) {}
+
+    public record OtpDispatchResponse(
+            String message,
+            boolean delivered,
+            boolean providerConfigured,
+            long expiresInSeconds
+    ) {}
+
+    public record PhoneVerificationStatusResponse(
+            boolean phoneVerified,
+            boolean smsProviderConfigured,
+            String message
     ) {}
 }

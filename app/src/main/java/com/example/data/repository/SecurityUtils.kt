@@ -74,6 +74,17 @@ object SecurityUtils {
     }
 
     /**
+     * Customer password policy aligned with Spring Boot backend:
+     * minimum 8 characters (max 100), containing at least one ASCII letter and one digit.
+     */
+    fun isValidCustomerPassword(password: String): Boolean {
+        if (password.length !in 8..100) return false
+        val hasLetter = password.any { it in 'a'..'z' || it in 'A'..'Z' }
+        val hasDigit = password.any { it in '0'..'9' }
+        return hasLetter && hasDigit
+    }
+
+    /**
      * Haversine great-circle distance in kilometers (local parity with PostGIS ST_Distance).
      */
     fun distanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
