@@ -97,6 +97,11 @@ data class VerificationFlowUiState(
     val challengeNotice: String? = null
 )
 
+data class SessionUiState(
+    val user: UserEntity? = null,
+    val isDebugAdminSandbox: Boolean = false
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class OutbrokerViewModel(application: Application) : AndroidViewModel(application) {
     private val db = OutbrokerDatabase.getInstance(application)
@@ -164,6 +169,13 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
     val currentUser: StateFlow<UserEntity?> = repository.activeUserIdFlow
         .flatMapLatest { id -> if (id != null) repository.observeUser(id) else flowOf(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val activeSessionState: StateFlow<SessionUiState> = combine(
+        currentUser,
+        repository.isDebugAdminSandboxFlow
+    ) { user, sandbox ->
+        SessionUiState(user = user, isDebugAdminSandbox = sandbox)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SessionUiState())
 
     val allUsers: StateFlow<List<UserEntity>> = repository.allUsersFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -476,6 +488,24 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
                     repository.syncWithBackend(session.user)
                 },
                 onFailure = { onError(it.message ?: "Development sign-in failed.") }
+            )
+        }
+    }
+
+    fun openDebugAdminSandbox(onError: (String) -> Unit = { emitMessage(it) }) {
+        if (!com.example.BuildConfig.DEBUG) {
+            onError("Administrator access is only available on the OUTBROKER Admin Web Dashboard.")
+            return
+        }
+        viewModelScope.launch {
+            repository.openDebugAdminSandbox().fold(
+                onSuccess = {
+                    _searchFilter.value = SearchFilter()
+                    _showEmailOtpScreen.value = false
+                    _activeAdminSection.value = AdminSection.APPROVAL_VERIFICATION
+                    emitMessage("Debug Admin Approval Dashboard opened.")
+                },
+                onFailure = { onError(it.message ?: "Could not open Admin Sandbox.") }
             )
         }
     }

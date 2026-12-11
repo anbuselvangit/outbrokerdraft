@@ -163,6 +163,7 @@ fun ProfileAndRoleHubScreen(
     onSyncBackend: () -> Unit = {},
     onOpenEmailVerification: () -> Unit = {},
     onOpenBlueprint: () -> Unit,
+    onOpenDebugAdminSandbox: (() -> Unit)? = null,
     onLogout: () -> Unit
 ) {
     var serverUrlInput by androidx.compose.runtime.remember(backendBaseUrl) {
@@ -345,6 +346,24 @@ fun ProfileAndRoleHubScreen(
                 Icon(Icons.Filled.Architecture, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Explore 18-Section Blueprint & SQL/API Docs")
+            }
+        }
+
+        if (com.example.BuildConfig.DEBUG && onOpenDebugAdminSandbox != null) {
+            item {
+                OutlinedButton(
+                    onClick = onOpenDebugAdminSandbox,
+                    border = BorderStroke(1.5.dp, StatusPendingText),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = StatusPendingBg,
+                        contentColor = StatusPendingText
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("debug_preview_admin_dashboard_button")
+                ) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Preview Admin Approval Dashboard (Debug)", fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 

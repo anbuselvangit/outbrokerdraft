@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -119,7 +120,9 @@ private data class NavTabItem(val label: String, val icon: ImageVector, val test
 @Composable
 fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
     val isDbReady by vm.isDbReady.collectAsStateWithLifecycle()
-    val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+    val sessionState by vm.activeSessionState.collectAsStateWithLifecycle()
+    val currentUser = sessionState.user
+    val isDebugAdminSandbox = sessionState.isDebugAdminSandbox
     val emailOtpUiState by vm.emailOtpUiState.collectAsStateWithLifecycle()
     val showEmailOtpScreen by vm.showEmailOtpScreen.collectAsStateWithLifecycle()
     val passwordResetUiState by vm.passwordResetUiState.collectAsStateWithLifecycle()
@@ -143,7 +146,6 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
     val backendHealthStatus by vm.backendHealthStatus.collectAsStateWithLifecycle()
     val hasBackendToken by vm.hasBackendToken.collectAsStateWithLifecycle()
     val isSyncingBackend by vm.isSyncingBackend.collectAsStateWithLifecycle()
-    val isDebugAdminSandbox by vm.isDebugAdminSandbox.collectAsStateWithLifecycle()
     val activeAdminSection by vm.activeAdminSection.collectAsStateWithLifecycle()
     val adminAnalytics by vm.adminAnalytics.collectAsStateWithLifecycle()
     val allUsers by vm.allUsers.collectAsStateWithLifecycle()
@@ -238,6 +240,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                         },
                         onOpenBlueprint = { showBlueprintExplorer = true },
                         onDevDummyLogin = vm::devDummyLogin,
+                        onOpenDebugAdminSandbox = if (BuildConfig.DEBUG) vm::openDebugAdminSandbox else null,
                         backendBaseUrl = backendBaseUrl,
                         backendHealthStatus = backendHealthStatus,
                         onSaveBackendUrl = vm::updateBackendBaseUrl,
@@ -524,6 +527,18 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                             }
                         },
                         actions = {
+                            if (BuildConfig.DEBUG) {
+                                IconButton(
+                                    onClick = { vm.openDebugAdminSandbox() },
+                                    modifier = Modifier.testTag("topbar_debug_admin_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.VerifiedUser,
+                                        contentDescription = "Preview Admin Approval Dashboard",
+                                        tint = StatusPendingText
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = { showBlueprintExplorer = true },
                                 modifier = Modifier.testTag("topbar_blueprint_button")
@@ -656,6 +671,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     onSyncBackend = vm::syncWithBackend,
                                     onOpenEmailVerification = vm::openEmailOtpScreen,
                                     onOpenBlueprint = { showBlueprintExplorer = true },
+                                    onOpenDebugAdminSandbox = if (BuildConfig.DEBUG) { { vm.openDebugAdminSandbox() } } else null,
                                     onLogout = vm::logout
                                 )
                             }
@@ -702,6 +718,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     onSyncBackend = vm::syncWithBackend,
                                     onOpenEmailVerification = vm::openEmailOtpScreen,
                                     onOpenBlueprint = { showBlueprintExplorer = true },
+                                    onOpenDebugAdminSandbox = if (BuildConfig.DEBUG) { { vm.openDebugAdminSandbox() } } else null,
                                     onLogout = vm::logout
                                 )
                             }
@@ -743,6 +760,7 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     onSyncBackend = vm::syncWithBackend,
                                     onOpenEmailVerification = vm::openEmailOtpScreen,
                                     onOpenBlueprint = { showBlueprintExplorer = true },
+                                    onOpenDebugAdminSandbox = if (BuildConfig.DEBUG) { { vm.openDebugAdminSandbox() } } else null,
                                     onLogout = vm::logout
                                 )
                             }

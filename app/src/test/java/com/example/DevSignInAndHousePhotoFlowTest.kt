@@ -269,5 +269,11 @@ class DevSignInAndHousePhotoFlowTest {
         // 4. Logout clears the debug admin sandbox flag
         repo.logout()
         assertFalse(sessionManager.isDebugAdminSandbox())
+
+        // 5. Direct one-tap debug sandbox launch also enters ADMIN sandbox cleanly
+        val directOpen = repo.openDebugAdminSandbox()
+        assertTrue(directOpen.isSuccess)
+        assertEquals(UserRole.ADMIN, directOpen.getOrThrow().user.roleEnum)
+        assertTrue(sessionManager.isDebugAdminSandbox())
     }
 }

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -98,6 +99,7 @@ fun AuthGatewayScreen(
     onOpenForgotPassword: (prefillEmail: String) -> Unit,
     onOpenBlueprint: () -> Unit,
     onDevDummyLogin: (email: String, password: String, role: UserRole, onError: (String) -> Unit) -> Unit = { _, _, _, _ -> },
+    onOpenDebugAdminSandbox: ((onError: (String) -> Unit) -> Unit)? = null,
     backendBaseUrl: String = BuildConfig.OUTBROKER_API_BASE_URL,
     backendHealthStatus: String? = null,
     onSaveBackendUrl: (String) -> Unit = {},
@@ -249,6 +251,30 @@ fun AuthGatewayScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = InkSecondary
                                         )
+                                        if (onOpenDebugAdminSandbox != null) {
+                                            Spacer(Modifier.height(10.dp))
+                                            Button(
+                                                onClick = {
+                                                    errorMessage = null
+                                                    onOpenDebugAdminSandbox { errorMessage = it }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = StatusPendingText,
+                                                    contentColor = PureWhite
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("dev_open_admin_sandbox_button")
+                                            ) {
+                                                Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = "Open Admin Approval Dashboard (Debug)",
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
                                         Spacer(Modifier.height(10.dp))
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),

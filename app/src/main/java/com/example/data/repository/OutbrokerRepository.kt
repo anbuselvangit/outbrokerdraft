@@ -146,6 +146,8 @@ class OutbrokerRepository(
         return matchesAdmin && password.trim() == "123456"
     }
 
+    suspend fun openDebugAdminSandbox(): Result<AuthSessionResult> = startDebugAdminSandboxSession()
+
     private suspend fun startDebugAdminSandboxSession(): Result<AuthSessionResult> {
         if (!com.example.BuildConfig.DEBUG) {
             return Result.failure(
