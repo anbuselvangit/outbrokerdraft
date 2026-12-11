@@ -101,7 +101,7 @@ data class VerificationFlowUiState(
 class OutbrokerViewModel(application: Application) : AndroidViewModel(application) {
     private val db = OutbrokerDatabase.getInstance(application)
     private val sessionManager = SessionManager(application)
-    private val repository = OutbrokerRepository(db, sessionManager)
+    private val repository = OutbrokerRepository(db, sessionManager, application.applicationContext)
 
     private val _isDbReady = MutableStateFlow(false)
     val isDbReady: StateFlow<Boolean> = _isDbReady.asStateFlow()
@@ -149,6 +149,9 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.BuildConfig.OUTBROKER_API_BASE_URL)
 
     val hasBackendToken: StateFlow<Boolean> = repository.hasBackendTokenFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val isDebugAdminSandbox: StateFlow<Boolean> = repository.isDebugAdminSandboxFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     init {
@@ -437,13 +440,42 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
             repository.loginWithBackend(email, password).fold(
                 onSuccess = { session ->
                     _searchFilter.value = SearchFilter()
+                    _showEmailOtpScreen.value = false
                     _emailOtpUiState.value = EmailOtpUiState(
                         phoneStatusNote = session.phoneVerificationNote,
                         smsProviderConfigured = session.smsProviderConfigured
                     )
-                    emitMessage("Welcome back, ${session.user.fullName} (${session.user.roleEnum.label})")
+                    if (com.example.BuildConfig.DEBUG && session.user.roleEnum == UserRole.ADMIN) {
+                        _activeAdminSection.value = AdminSection.APPROVAL_VERIFICATION
+                        emitMessage("Debug Emulator Admin Sandbox opened. Tap Approve & Publish Live on pending listings.")
+                    } else {
+                        emitMessage("Welcome back, ${session.user.fullName} (${session.user.roleEnum.label})")
+                        repository.syncWithBackend(session.user)
+                    }
                 },
                 onFailure = { onError(it.message ?: "Login failed.") }
+            )
+        }
+    }
+
+    fun devDummyLogin(email: String, password: String, role: UserRole, onError: (String) -> Unit) {
+        if (!com.example.BuildConfig.DEBUG) {
+            onError("Development sign-in is only available in debug builds.")
+            return
+        }
+        viewModelScope.launch {
+            repository.devLoginWithBackend(email, password, role).fold(
+                onSuccess = { session ->
+                    _searchFilter.value = SearchFilter()
+                    _showEmailOtpScreen.value = false
+                    _emailOtpUiState.value = EmailOtpUiState(
+                        phoneStatusNote = session.phoneVerificationNote,
+                        smsProviderConfigured = session.smsProviderConfigured
+                    )
+                    emitMessage("Dev Mode Sign In: ${session.user.fullName} (${session.user.roleEnum.label})")
+                    repository.syncWithBackend(session.user)
+                },
+                onFailure = { onError(it.message ?: "Development sign-in failed.") }
             )
         }
     }
@@ -756,10 +788,16 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.submitNewProperty(user, draft, imageRefs, amenities, saveAsDraft).fold(
                 onSuccess = {
-                    val msg = if (saveAsDraft) {
-                        "Saved as DRAFT. Complete GPS photo verification and submit when ready."
-                    } else {
-                        "Submitted! Status set to PENDING_APPROVAL awaiting Admin review."
+                    val syncReport = repository.lastSubmissionSyncResult
+                    val msg = when {
+                        saveAsDraft -> "Saved as DRAFT. Complete live GPS photo verification and submit when ready."
+                        syncReport != null && syncReport.syncedToBackend && syncReport.uploadedPhotoCount > 0 ->
+                            "Submitted (PENDING_APPROVAL) with ${syncReport.uploadedPhotoCount} house photo(s) uploaded! Next: complete Live CameraX GPS Verification."
+                        syncReport != null && syncReport.syncedToBackend && syncReport.failedPhotoCount > 0 ->
+                            "Property submitted (PENDING_APPROVAL), but ${syncReport.failedPhotoCount} house photo(s) failed to upload."
+                        syncReport != null && syncReport.syncedToBackend ->
+                            "Submitted to backend (PENDING_APPROVAL). Add house photos & complete Live CameraX GPS Verification for Admin review."
+                        else -> "Submitted! Status set to PENDING_APPROVAL awaiting backend sync & Admin review."
                     }
                     emitMessage(msg)
                     onSuccess()
@@ -988,6 +1026,44 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun debugSandboxDecideProperty(propertyId: Long, decision: PropertyStatus, reason: String, onSuccess: () -> Unit = {}) {
+        val admin = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.debugSandboxDecideProperty(admin, propertyId, decision, reason).fold(
+                onSuccess = {
+                    val msg = if (decision == PropertyStatus.APPROVED) {
+                        "Listing #$propertyId Approved & Published Live to Marketplace!"
+                    } else {
+                        "Listing #$propertyId marked ${decision.label}. Owner notified."
+                    }
+                    emitMessage(msg)
+                    onSuccess()
+                },
+                onFailure = { emitMessage(it.message ?: "Sandbox admin action failed") }
+            )
+        }
+    }
+
+    fun debugSandboxVerifyDocument(documentId: Long, decision: DocumentVerificationStatus, note: String) {
+        val admin = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.debugSandboxVerifyDocument(admin, documentId, decision, note).fold(
+                onSuccess = { emitMessage("Document marked ${decision.label}.") },
+                onFailure = { emitMessage(it.message ?: "Document verification failed") }
+            )
+        }
+    }
+
+    fun debugSandboxDeleteProperty(propertyId: Long) {
+        val admin = currentUser.value ?: return
+        viewModelScope.launch {
+            repository.debugSandboxDeleteProperty(admin, propertyId).fold(
+                onSuccess = { emitMessage("Listing #$propertyId removed from local sandbox.") },
+                onFailure = { emitMessage(it.message ?: "Delete failed") }
+            )
+        }
+    }
+
     fun adminToggleUserStatus(targetUserId: Long, reason: String) {
         val admin = currentUser.value ?: return
         viewModelScope.launch {
@@ -1040,6 +1116,17 @@ class OutbrokerViewModel(application: Application) : AndroidViewModel(applicatio
                     emitMessage(msg)
                 }
             )
+            _isSyncingBackend.value = false
+        }
+    }
+
+    fun syncWithBackendQuiet() {
+        viewModelScope.launch {
+            if (_isSyncingBackend.value) return@launch
+            _isSyncingBackend.value = true
+            repository.syncWithBackend(currentUser.value).onSuccess { summary ->
+                _backendHealthStatus.value = summary
+            }
             _isSyncingBackend.value = false
         }
     }

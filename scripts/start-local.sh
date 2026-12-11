@@ -43,12 +43,26 @@ else
   export SPRING_PROFILES_ACTIVE="$DB_PROFILE"
 fi
 
-for req in DB_PASSWORD OUTBROKER_ADMIN_EMAIL OUTBROKER_ADMIN_PASSWORD; do
+if [[ -z "${DATABASE_URL:-}" && ( "$DB_PROFILE" == "postgres-local" || "$DB_PROFILE" == "default" ) ]]; then
+  export DATABASE_URL="jdbc:postgresql://localhost:5432/outbroker3"
+fi
+
+if [[ "${DATABASE_URL:-}" =~ /outbroker(\?|$) ]]; then
+  echo "Error: DATABASE_URL in outbroker-backend/.env points to '/outbroker'. Update it to jdbc:postgresql://localhost:5432/outbroker3." >&2
+  exit 1
+fi
+
+for req in DB_PASSWORD JWT_SECRET OUTBROKER_ADMIN_EMAIL OUTBROKER_ADMIN_PASSWORD; do
   if [[ -z "${!req:-}" ]]; then
     echo "Error: Required environment variable '$req' is empty in outbroker-backend/.env." >&2
     exit 1
   fi
 done
+
+if (( ${#JWT_SECRET} < 32 )); then
+  echo "Error: JWT_SECRET in outbroker-backend/.env must be at least 32 characters." >&2
+  exit 1
+fi
 
 if [[ ! -d "$WEB_DIR/node_modules" ]]; then
   echo "Installing React Admin Web dependencies..."

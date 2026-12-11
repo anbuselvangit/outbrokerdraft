@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddBusiness
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Architecture
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -50,6 +52,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -71,6 +74,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.PropertyFull
 import com.example.data.model.UserRole
 import com.example.ui.components.OutbrokerBrandWordmark
+import com.example.ui.screens.AdminControlCenterScreen
 import com.example.ui.screens.AuthGatewayScreen
 import com.example.ui.screens.BlueprintExplorerScreen
 import com.example.ui.screens.BuyerCompareScreen
@@ -93,6 +97,8 @@ import com.example.ui.theme.OutbrokerRed
 import com.example.ui.theme.OutbrokerRedContainer
 import com.example.ui.theme.OutbrokerTheme
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.StatusPendingBg
+import com.example.ui.theme.StatusPendingText
 import com.example.ui.viewmodel.OutbrokerViewModel
 
 class MainActivity : ComponentActivity() {
@@ -137,6 +143,14 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
     val backendHealthStatus by vm.backendHealthStatus.collectAsStateWithLifecycle()
     val hasBackendToken by vm.hasBackendToken.collectAsStateWithLifecycle()
     val isSyncingBackend by vm.isSyncingBackend.collectAsStateWithLifecycle()
+    val isDebugAdminSandbox by vm.isDebugAdminSandbox.collectAsStateWithLifecycle()
+    val activeAdminSection by vm.activeAdminSection.collectAsStateWithLifecycle()
+    val adminAnalytics by vm.adminAnalytics.collectAsStateWithLifecycle()
+    val allUsers by vm.allUsers.collectAsStateWithLifecycle()
+    val adminAllProperties by vm.adminAllProperties.collectAsStateWithLifecycle()
+    val locationHistory by vm.locationHistory.collectAsStateWithLifecycle()
+    val reportsWithDetails by vm.reportsWithDetails.collectAsStateWithLifecycle()
+    val adminActivityLogs by vm.adminActivityLogs.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -185,9 +199,10 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
         return
     }
 
-    // Auth Gateway if no active session, or if a stale Admin session was cached
+    // Auth Gateway if no active session, or if a non-sandbox/release Admin session was cached
     val activeUser = currentUser
-    if (activeUser != null && activeUser.roleEnum == UserRole.ADMIN) {
+    val isAllowedDebugAdminSandbox = BuildConfig.DEBUG && isDebugAdminSandbox && activeUser?.roleEnum == UserRole.ADMIN
+    if (activeUser != null && activeUser.roleEnum == UserRole.ADMIN && !isAllowedDebugAdminSandbox) {
         LaunchedEffect(activeUser.id) {
             vm.logout()
             vm.emitMessage("Administrator access is only available on the OUTBROKER Admin Web Dashboard.")
@@ -221,7 +236,12 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                             vm.resetPasswordResetState(prefill)
                             showForgotPassword = true
                         },
-                        onOpenBlueprint = { showBlueprintExplorer = true }
+                        onOpenBlueprint = { showBlueprintExplorer = true },
+                        onDevDummyLogin = vm::devDummyLogin,
+                        backendBaseUrl = backendBaseUrl,
+                        backendHealthStatus = backendHealthStatus,
+                        onSaveBackendUrl = vm::updateBackendBaseUrl,
+                        onCheckBackendHealth = vm::checkBackendHealth
                     )
                 }
             }
@@ -339,6 +359,108 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
         return
     }
 
+    if (isAllowedDebugAdminSandbox) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = CanvasGrey,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = PureWhite),
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutbrokerBrandWordmark()
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    color = OutbrokerRedContainer,
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = "ADMIN SANDBOX",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OutbrokerRed,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            TextButton(
+                                onClick = {
+                                    openPropertyDetailId = null
+                                    vm.logout()
+                                },
+                                modifier = Modifier.testTag("admin_sandbox_logout_button")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = "Sign Out of Debug Admin Sandbox",
+                                    tint = OutbrokerRed,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Sign Out", color = OutbrokerRed, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    )
+                    Surface(color = StatusPendingBg, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Filled.Science,
+                                contentDescription = null,
+                                tint = StatusPendingText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "DEBUG EMULATOR SANDBOX • Review submitted photos & tap Approve to publish live",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusPendingText,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = BorderHairline)
+                }
+            }
+        ) { innerPadding ->
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                AdminControlCenterScreen(
+                    activeSection = activeAdminSection,
+                    analytics = adminAnalytics,
+                    users = allUsers,
+                    allProperties = adminAllProperties,
+                    approvalHistory = approvalHistory,
+                    gpsLogs = gpsLogs,
+                    locationHistory = locationHistory,
+                    documents = propertyDocuments,
+                    reports = reportsWithDetails,
+                    activityLogs = adminActivityLogs,
+                    settings = systemSettings,
+                    getDuplicateMatches = vm::getDuplicateMatchesFor,
+                    onSelectSection = vm::selectAdminSection,
+                    onOpenPropertyDetail = { openPropertyDetailId = it },
+                    onDecideProperty = { id, status, reason ->
+                        vm.debugSandboxDecideProperty(id, status, reason)
+                    },
+                    onVerifyDocument = vm::debugSandboxVerifyDocument,
+                    onToggleUserStatus = vm::adminToggleUserStatus,
+                    onResolveReport = vm::adminResolveReport,
+                    onUpdateSetting = vm::adminUpdateSetting,
+                    onDeleteProperty = vm::debugSandboxDeleteProperty,
+                    backendHealthStatus = backendHealthStatus,
+                    onTestBackendHealth = vm::checkBackendHealth
+                )
+            }
+        }
+        return
+    }
+
     // Role-specific Bottom/Rail Navigation Tabs
     val tabs = remember(activeUser.roleEnum) {
         when (activeUser.roleEnum) {
@@ -365,6 +487,12 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
         }
     }
     val safeTab = selectedTab.coerceIn(0, tabs.lastIndex)
+
+    LaunchedEffect(activeUser.id, safeTab) {
+        if (safeTab == 0) {
+            vm.syncWithBackendQuiet()
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -502,7 +630,9 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     onOpenProperty = { openPropertyDetailId = it },
                                     onToggleFavourite = vm::toggleFavourite,
                                     onToggleCompare = {},
-                                    onOpenCompareScreen = {}
+                                    onOpenCompareScreen = {},
+                                    onRefresh = vm::syncWithBackend,
+                                    isRefreshing = isSyncingBackend
                                 )
                                 1 -> SavedFavouritesScreen(
                                     savedProperties = savedProperties,
@@ -541,7 +671,9 @@ fun OutbrokerAppRoot(vm: OutbrokerViewModel = viewModel()) {
                                     onOpenProperty = { openPropertyDetailId = it },
                                     onToggleFavourite = vm::toggleFavourite,
                                     onToggleCompare = vm::toggleCompare,
-                                    onOpenCompareScreen = { selectedTab = 1 }
+                                    onOpenCompareScreen = { selectedTab = 1 },
+                                    onRefresh = vm::syncWithBackend,
+                                    isRefreshing = isSyncingBackend
                                 )
                                 1 -> BuyerCompareScreen(
                                     comparedProperties = compareProperties,

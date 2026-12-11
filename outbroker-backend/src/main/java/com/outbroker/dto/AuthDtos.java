@@ -50,6 +50,21 @@ public final class AuthDtos {
             String password
     ) {}
 
+    public record DevLoginRequest(
+            @NotBlank(message = "Email is required")
+            @Size(max = 160)
+            String email,
+
+            @NotBlank(message = "Password is required")
+            @Size(max = 100)
+            String password,
+
+            String role,
+
+            @Size(max = 120)
+            String fullName
+    ) {}
+
     public record RefreshTokenRequest(
             @NotBlank(message = "Refresh token is required")
             String refreshToken

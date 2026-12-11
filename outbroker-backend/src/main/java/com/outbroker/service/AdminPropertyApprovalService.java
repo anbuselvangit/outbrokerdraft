@@ -252,7 +252,7 @@ public class AdminPropertyApprovalService {
         List<PropertyDtos.PropertyImageDto> images = imageRepository.findByPropertyIdOrderBySortOrderAscIdAsc(propertyId)
                 .stream()
                 .map(img -> new PropertyDtos.PropertyImageDto(
-                        img.getId(), img.getImageUrl(), img.isCover(),
+                        img.getId(), PropertyImageService.toPublicOrAuthUrl(img), img.isCover(),
                         img.getSortOrder(), img.getVerificationStatus(), img.getCreatedAt()
                 ))
                 .toList();
@@ -939,6 +939,10 @@ public class AdminPropertyApprovalService {
     }
 
     public static PropertyDtos.PropertySummaryDto toPropertySummary(Property p) {
+        return toPropertySummary(p, List.of());
+    }
+
+    public static PropertyDtos.PropertySummaryDto toPropertySummary(Property p, List<String> imageUrls) {
         return new PropertyDtos.PropertySummaryDto(
                 p.getId(),
                 p.getOwnerId(),
@@ -969,7 +973,8 @@ public class AdminPropertyApprovalService {
                 p.getVersion(),
                 p.getClientSubmissionId(),
                 p.getDeletedAt(),
-                p.getDeletionReason()
+                p.getDeletionReason(),
+                imageUrls != null ? imageUrls : List.of()
         );
     }
 }

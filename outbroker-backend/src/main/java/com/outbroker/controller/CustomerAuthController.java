@@ -38,6 +38,13 @@ public class CustomerAuthController {
         return ResponseEntity.ok(ApiResponse.ok("Signed in", customerAuthService.login(request)));
     }
 
+    @PostMapping("/dev-login")
+    public ResponseEntity<ApiResponse<AuthDtos.AuthTokenResponse>> devLogin(
+            @Valid @RequestBody AuthDtos.DevLoginRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok("Signed in (Dev Mode)", customerAuthService.devQuickLogin(request)));
+    }
+
     @PostMapping("/refresh")
     public ResponseEntity<ApiResponse<AuthDtos.AuthTokenResponse>> refresh(
             @Valid @RequestBody AuthDtos.RefreshTokenRequest request

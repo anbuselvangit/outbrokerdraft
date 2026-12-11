@@ -1,5 +1,7 @@
 package com.example.data.repository
 
+import android.content.Context
+import android.net.Uri
 import androidx.room.withTransaction
 import com.example.data.local.DatabaseSeeder
 import com.example.data.local.OutbrokerDatabase
@@ -33,6 +35,7 @@ import com.example.data.model.UserStatus
 import com.example.data.model.VisitScheduleEntity
 import com.example.data.model.VisitStatus
 import com.example.data.remote.CustomerNotificationDto
+import com.example.data.remote.DevLoginRequestDto
 import com.example.data.remote.NetworkModule
 import com.example.data.remote.OwnerVerificationStatusDto
 import com.example.data.remote.VerificationChallengeDto
@@ -45,12 +48,14 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.IOException
+import java.net.URI
 import java.util.UUID
 import kotlin.math.abs
 
 class OutbrokerRepository(
     private val db: OutbrokerDatabase,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    private val appContext: Context? = null
 ) {
     private val userDao = db.userDao()
     private val propertyDao = db.propertyDao()
@@ -60,6 +65,7 @@ class OutbrokerRepository(
     private val blueprintDao = db.blueprintDao()
 
     val activeUserIdFlow: Flow<Long?> = sessionManager.activeUserIdFlow
+    val isDebugAdminSandboxFlow: Flow<Boolean> = sessionManager.isDebugAdminSandboxFlow
     val backendBaseUrlFlow: Flow<String> = sessionManager.backendBaseUrlFlow
     val hasBackendTokenFlow: Flow<Boolean> = sessionManager.accessTokenFlow.map { !it.isNullOrBlank() }
     val allUsersFlow: Flow<List<UserEntity>> = userDao.observeAllUsers()
@@ -124,8 +130,75 @@ class OutbrokerRepository(
      * CUSTOMER_APP JWT tokens in DataStore via Google Tink AEAD, and caches the profile in Room.
      * Local/offline password login and demo quick-login have been removed.
      */
+    private fun isDebugTestCredential(identifier: String, password: String): Boolean {
+        val compact = identifier.trim().replace(" ", "").lowercase()
+        val matchesUser = compact == "test1" ||
+            compact == "test1@dev.outbroker.local" ||
+            compact == "test1@outbroker.local"
+        return matchesUser && password.trim() == "123456"
+    }
+
+    private fun isDebugAdminSandboxCredential(identifier: String, password: String): Boolean {
+        val compact = identifier.trim().replace(" ", "").lowercase()
+        val matchesAdmin = compact == "admin" ||
+            compact == "admin@outbroker.local" ||
+            compact == "admin@dev.outbroker.local"
+        return matchesAdmin && password.trim() == "123456"
+    }
+
+    private suspend fun startDebugAdminSandboxSession(): Result<AuthSessionResult> {
+        if (!com.example.BuildConfig.DEBUG) {
+            return Result.failure(
+                SecurityException("Administrator accounts must sign in through the OUTBROKER Admin Web Dashboard.")
+            )
+        }
+        val adminEmail = "admin@outbroker.local"
+        val existing = userDao.getUserByEmail(adminEmail)
+        val localAdmin = if (existing != null) {
+            val updated = existing.copy(
+                fullName = "Debug Admin (Emulator Sandbox)",
+                role = UserRole.ADMIN.name,
+                status = UserStatus.ACTIVE.name,
+                emailVerified = true,
+                otpVerified = true
+            )
+            userDao.updateUser(updated)
+            updated
+        } else {
+            val created = UserEntity(
+                fullName = "Debug Admin (Emulator Sandbox)",
+                email = adminEmail,
+                phone = "+919900000001",
+                passwordHash = "",
+                role = UserRole.ADMIN.name,
+                status = UserStatus.ACTIVE.name,
+                city = "Bengaluru",
+                emailVerified = true,
+                phoneVerified = true,
+                otpVerified = true
+            )
+            val id = userDao.insertUser(created)
+            created.copy(id = id)
+        }
+        sessionManager.clearBackendTokens()
+        sessionManager.saveSession(localAdmin.id, debugAdminSandbox = true)
+        return Result.success(
+            AuthSessionResult(
+                user = localAdmin,
+                smsProviderConfigured = false,
+                phoneVerificationNote = "Debug Emulator Admin Sandbox active — approve pending listings locally."
+            )
+        )
+    }
+
     suspend fun loginWithBackend(email: String, password: String): Result<AuthSessionResult> {
         val cleanEmail = email.trim()
+        if (com.example.BuildConfig.DEBUG && isDebugTestCredential(cleanEmail, password)) {
+            return devLoginWithBackend("test1@dev.outbroker.local", "123456", UserRole.OWNER)
+        }
+        if (com.example.BuildConfig.DEBUG && isDebugAdminSandboxCredential(cleanEmail, password)) {
+            return startDebugAdminSandboxSession()
+        }
         if (!SecurityUtils.isValidEmail(cleanEmail)) {
             return Result.failure(IllegalArgumentException("Enter a valid email address."))
         }
@@ -165,6 +238,120 @@ class OutbrokerRepository(
             Result.failure(
                 IOException("Cannot reach the OUTBROKER server at $baseUrl. Check your connection and backend URL.")
             )
+        }
+    }
+
+    /**
+     * Development-only customer dummy sign-in (POST /api/v1/auth/dev-login).
+     * Accepts 'test 1' / '123456' or any non-blank test email & password with a customer role
+     * (OWNER/BUYER/TENANT/SELLER/BROKER), issues a real backend JWT when local Spring Boot is reachable,
+     * and falls back to a local debug preview session when offline (e.g. cloud emulator preview).
+     * Strictly rejects ADMIN/MODERATOR and is disabled in release builds.
+     */
+    suspend fun devLoginWithBackend(
+        email: String,
+        password: String,
+        role: UserRole
+    ): Result<AuthSessionResult> {
+        val cleanEmail = email.trim()
+        if (cleanEmail.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter any test email (or 'test 1') for Dummy Sign In."))
+        }
+        if (password.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter any test password (or '123456') for Dummy Sign In."))
+        }
+        if (role == UserRole.ADMIN) {
+            return Result.failure(
+                SecurityException("Development sign-in supports customer roles only (Owner, Buyer, Tenant, Seller, Broker).")
+            )
+        }
+
+        val compact = cleanEmail.replace(" ", "").lowercase()
+        val normalizedEmail = if (compact.contains("@")) compact else "$compact@dev.outbroker.local"
+        val baseUrl = sessionManager.getBackendBaseUrl()
+        return try {
+            val api = NetworkModule.createApi(baseUrl)
+            val response = api.devLogin(
+                DevLoginRequestDto(
+                    email = normalizedEmail,
+                    password = password,
+                    role = role.name
+                )
+            )
+            val envelope = response.body()
+            if (response.isSuccessful && envelope != null && envelope.success && envelope.data?.user != null) {
+                val auth = envelope.data
+                val remoteUser = auth.user
+                val parsedRole = runCatching { UserRole.valueOf(remoteUser.role.uppercase()) }.getOrNull()
+                if (parsedRole == null || parsedRole == UserRole.ADMIN) {
+                    sessionManager.clearBackendTokens()
+                    return Result.failure(
+                        SecurityException("Administrator accounts must sign in through the OUTBROKER Admin Web Dashboard.")
+                    )
+                }
+                sessionManager.saveBackendTokens(auth.accessToken, auth.refreshToken)
+                val localUser = upsertLocalUserFromRemote(remoteUser)
+                sessionManager.saveSession(localUser.id)
+                Result.success(
+                    AuthSessionResult(
+                        user = localUser,
+                        smsProviderConfigured = auth.smsProviderConfigured,
+                        phoneVerificationNote = auth.phoneVerificationNote
+                    )
+                )
+            } else {
+                Result.failure(buildBackendAuthError(response, "Development sign-in failed (HTTP ${response.code()})."))
+            }
+        } catch (_: IOException) {
+            if (com.example.BuildConfig.DEBUG) {
+                val localUser = upsertLocalDevPreviewUser(normalizedEmail, role)
+                sessionManager.clearBackendTokens()
+                sessionManager.saveSession(localUser.id)
+                Result.success(
+                    AuthSessionResult(
+                        user = localUser,
+                        smsProviderConfigured = false,
+                        phoneVerificationNote = "Offline dev preview mode — run start-outbroker.bat on your PC to sync with outbroker3 & Admin Web."
+                    )
+                )
+            } else {
+                Result.failure(
+                    IOException("Cannot reach the OUTBROKER server at $baseUrl. Start the local Spring Boot backend (postgres-local) first.")
+                )
+            }
+        }
+    }
+
+    private suspend fun upsertLocalDevPreviewUser(email: String, role: UserRole): UserEntity {
+        val existing = userDao.getUserByEmail(email)
+        val displayName = if (email.startsWith("test1@")) "Test 1 (${role.label})" else {
+            email.substringBefore("@").replaceFirstChar { it.uppercase() }
+        }
+        return if (existing != null) {
+            val updated = existing.copy(
+                fullName = displayName,
+                role = role.name,
+                status = UserStatus.ACTIVE.name,
+                emailVerified = true,
+                otpVerified = true
+            )
+            userDao.updateUser(updated)
+            updated
+        } else {
+            val created = UserEntity(
+                fullName = displayName,
+                email = email,
+                phone = "+919900001234",
+                passwordHash = "",
+                role = role.name,
+                status = UserStatus.ACTIVE.name,
+                city = "Bengaluru",
+                emailVerified = true,
+                phoneVerified = false,
+                otpVerified = true
+            )
+            val id = userDao.insertUser(created)
+            created.copy(id = id)
         }
     }
 
@@ -454,9 +641,10 @@ class OutbrokerRepository(
             updatedAt = now
         )
 
+        val durableImageRefs = imageRefs.map { persistPickedImageRefIfNeeded(it) }
         val propertyId = db.withTransaction {
             val newId = propertyDao.insertProperty(enforcedProperty)
-            val resolvedImages = imageRefs.ifEmpty { listOf("drawable:apartment") }
+            val resolvedImages = durableImageRefs.ifEmpty { listOf("drawable:apartment") }
             propertyDao.insertImages(
                 resolvedImages.mapIndexed { index, ref ->
                     PropertyImageEntity(
@@ -536,6 +724,16 @@ class OutbrokerRepository(
         return Result.success(propertyId)
     }
 
+    data class HousePhotoUploadResult(
+        val syncedToBackend: Boolean,
+        val uploadedPhotoCount: Int,
+        val failedPhotoCount: Int
+    )
+
+    @Volatile
+    var lastSubmissionSyncResult: HousePhotoUploadResult? = null
+        private set
+
     suspend fun editProperty(
         actor: UserEntity,
         updated: PropertyEntity,
@@ -579,11 +777,12 @@ class OutbrokerRepository(
             updatedAt = now
         )
 
+        val durableImageRefs = imageRefs.map { persistPickedImageRefIfNeeded(it) }
         db.withTransaction {
             propertyDao.updateProperty(savedEntity)
             val existingImages = propertyDao.getImagesForProperty(existing.id).associateBy { it.imageRef }
             propertyDao.deleteImagesForProperty(existing.id)
-            val resolvedImages = imageRefs.ifEmpty { listOf("drawable:apartment") }
+            val resolvedImages = durableImageRefs.ifEmpty { listOf("drawable:apartment") }
             propertyDao.insertImages(
                 resolvedImages.mapIndexed { idx, ref ->
                     existingImages[ref]?.copy(id = 0, isCover = idx == 0, sortOrder = idx)
@@ -634,6 +833,11 @@ class OutbrokerRepository(
                     )
                 )
             }
+        }
+        val accessToken = sessionManager.getAccessToken()
+        val remoteId = savedEntity.remotePropertyId
+        if (!accessToken.isNullOrBlank() && remoteId != null) {
+            uploadLocalHousePhotosToBackend(existing.id, remoteId, accessToken)
         }
         return Result.success(mustReapprove)
     }
@@ -1146,6 +1350,149 @@ class OutbrokerRepository(
     ): Result<Unit> = adminClientBlocked()
 
     /**
+     * Debug-only local emulator sandbox approval workflow (BuildConfig.DEBUG + active admin/123456 sandbox session).
+     * Never weakens production server-authority guards or release builds.
+     */
+    suspend fun debugSandboxDecideProperty(
+        admin: UserEntity,
+        propertyId: Long,
+        decision: PropertyStatus,
+        reasonOrNote: String
+    ): Result<Unit> {
+        if (!com.example.BuildConfig.DEBUG ||
+            !sessionManager.isDebugAdminSandbox() ||
+            admin.roleEnum != UserRole.ADMIN
+        ) {
+            return adminClientBlocked()
+        }
+        if ((decision == PropertyStatus.REJECTED || decision == PropertyStatus.CHANGES_REQUESTED) && reasonOrNote.isBlank()) {
+            return Result.failure(IllegalArgumentException("A clear reason is required when rejecting or requesting changes."))
+        }
+        val existing = propertyDao.getPropertyById(propertyId)
+            ?: return Result.failure(IllegalArgumentException("Property #$propertyId not found."))
+        val now = System.currentTimeMillis()
+        val note = reasonOrNote.trim().ifBlank {
+            if (decision == PropertyStatus.APPROVED) {
+                "Approved via Debug Emulator Admin Sandbox and published live."
+            } else {
+                "Status updated to ${decision.label}."
+            }
+        }
+        val updated = existing.copy(
+            status = decision.name,
+            verifiedBadge = decision == PropertyStatus.APPROVED,
+            locationVerified = if (decision == PropertyStatus.APPROVED) true else existing.locationVerified,
+            rejectionReason = if (decision == PropertyStatus.APPROVED) null else note,
+            reviewedByAdminId = admin.id,
+            reviewedByAdminName = admin.fullName,
+            reviewedAt = now,
+            updatedAt = now
+        )
+        db.withTransaction {
+            propertyDao.updateProperty(updated)
+            adminDao.insertApprovalHistory(
+                ApprovalHistoryEntity(
+                    propertyId = propertyId,
+                    adminId = admin.id,
+                    adminName = admin.fullName,
+                    previousStatus = existing.status,
+                    newStatus = decision.name,
+                    decisionNote = note,
+                    createdAt = now
+                )
+            )
+            adminDao.insertActivityLog(
+                AdminActivityLogEntity(
+                    adminId = admin.id,
+                    adminName = admin.fullName,
+                    actionType = "DEBUG_SANDBOX_${decision.name}",
+                    targetType = "PROPERTY",
+                    targetId = propertyId,
+                    summary = "${decision.label} listing #$propertyId (${existing.title}): $note",
+                    createdAt = now
+                )
+            )
+            val notifType = when (decision) {
+                PropertyStatus.APPROVED -> NotificationType.APPROVAL
+                PropertyStatus.REJECTED -> NotificationType.REJECTION
+                PropertyStatus.CHANGES_REQUESTED -> NotificationType.CHANGES_REQUESTED
+                else -> NotificationType.SYSTEM
+            }
+            val notifTitle = when (decision) {
+                PropertyStatus.APPROVED -> "Listing Approved & Live!"
+                PropertyStatus.REJECTED -> "Listing Rejected"
+                PropertyStatus.CHANGES_REQUESTED -> "Changes Requested on Listing"
+                else -> "Listing Status Updated"
+            }
+            interactionDao.insertNotification(
+                NotificationEntity(
+                    userId = existing.ownerId,
+                    title = notifTitle,
+                    body = "'${existing.title}' is now ${decision.label}. $note",
+                    type = notifType.name,
+                    relatedPropertyId = propertyId,
+                    isRead = false,
+                    createdAt = now
+                )
+            )
+        }
+        return Result.success(Unit)
+    }
+
+    suspend fun debugSandboxVerifyDocument(
+        admin: UserEntity,
+        documentId: Long,
+        decision: DocumentVerificationStatus,
+        note: String
+    ): Result<Unit> {
+        if (!com.example.BuildConfig.DEBUG ||
+            !sessionManager.isDebugAdminSandbox() ||
+            admin.roleEnum != UserRole.ADMIN
+        ) {
+            return adminClientBlocked()
+        }
+        val doc = verificationDao.getDocumentById(documentId)
+            ?: return Result.failure(IllegalArgumentException("Document #$documentId not found."))
+        val finalNote = note.trim().ifBlank { "Reviewed in Debug Emulator Admin Sandbox." }
+        verificationDao.updateDocumentVerification(documentId, decision.name, admin.fullName, finalNote)
+        adminDao.insertActivityLog(
+            AdminActivityLogEntity(
+                adminId = admin.id,
+                adminName = admin.fullName,
+                actionType = "DEBUG_SANDBOX_DOC_${decision.name}",
+                targetType = "DOCUMENT",
+                targetId = documentId,
+                summary = "Marked document '${doc.fileName}' as ${decision.label}."
+            )
+        )
+        return Result.success(Unit)
+    }
+
+    suspend fun debugSandboxDeleteProperty(
+        admin: UserEntity,
+        propertyId: Long
+    ): Result<Unit> {
+        if (!com.example.BuildConfig.DEBUG ||
+            !sessionManager.isDebugAdminSandbox() ||
+            admin.roleEnum != UserRole.ADMIN
+        ) {
+            return adminClientBlocked()
+        }
+        propertyDao.deletePropertyById(propertyId)
+        adminDao.insertActivityLog(
+            AdminActivityLogEntity(
+                adminId = admin.id,
+                adminName = admin.fullName,
+                actionType = "DEBUG_SANDBOX_DELETE_PROPERTY",
+                targetType = "PROPERTY",
+                targetId = propertyId,
+                summary = "Removed listing #$propertyId in Debug Emulator Admin Sandbox."
+            )
+        )
+        return Result.success(Unit)
+    }
+
+    /**
      * Submits a property to the Spring Boot backend where PostgreSQL atomically assigns
      * status = PENDING_APPROVAL and a server-side UTC submitted_at timestamp.
      */
@@ -1225,13 +1572,35 @@ class OutbrokerRepository(
                     approvedBody?.message ?: "Backend sync failed (HTTP ${approvedResp.code()})."
                 )
             }
+            val approvedRemoteIds = approvedBody.data.content
+                .filter { it.status.equals("APPROVED", ignoreCase = true) }
+                .map { it.id }
+                .toSet()
+
             val fallbackOwnerId = actor?.id ?: userDao.getUserByEmail("owner@outbroker.in")?.id ?: 1L
             approvedBody.data.content
                 .filter { it.status.equals("APPROVED", ignoreCase = true) }
                 .forEach { remote ->
-                    upsertCachedPropertyFromRemote(remote, fallbackOwnerId = fallbackOwnerId)
+                    upsertCachedPropertyFromRemote(remote, fallbackOwnerId = fallbackOwnerId, baseUrl = baseUrl)
                     syncedMarketplaceCount++
                 }
+
+            // Reconcile cached server-backed listings that are no longer APPROVED on the server
+            val cachedAll = propertyDao.getAllPropertiesSnapshot()
+            for (cached in cachedAll) {
+                val remoteId = cached.remotePropertyId ?: continue
+                if (cached.statusEnum == PropertyStatus.APPROVED && !approvedRemoteIds.contains(remoteId)) {
+                    if (actor == null || cached.ownerId != actor.id) {
+                        propertyDao.updateProperty(
+                            cached.copy(
+                                status = PropertyStatus.PENDING_APPROVAL.name,
+                                verifiedBadge = false,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            }
 
             buildString {
                 append("Synced with backend: ")
@@ -1270,7 +1639,15 @@ class OutbrokerRepository(
             clientSubmissionId = submissionKey
         )
         val result = syncSubmitPropertyToBackend(accessToken, req, sessionManager.getBackendBaseUrl())
-        val remote = result.getOrNull() ?: return false
+        val remote = result.getOrNull()
+        if (remote == null) {
+            lastSubmissionSyncResult = HousePhotoUploadResult(
+                syncedToBackend = false,
+                uploadedPhotoCount = 0,
+                failedPhotoCount = 0
+            )
+            return false
+        }
         val serverStatus = runCatching { PropertyStatus.valueOf(remote.status.uppercase()).name }
             .getOrDefault(PropertyStatus.PENDING_APPROVAL.name)
         propertyDao.updateProperty(
@@ -1283,13 +1660,146 @@ class OutbrokerRepository(
                 updatedAt = System.currentTimeMillis()
             )
         )
+        val (uploadedCount, failedCount) = uploadLocalHousePhotosToBackend(localPropertyId, remote.id, accessToken)
+        lastSubmissionSyncResult = HousePhotoUploadResult(
+            syncedToBackend = true,
+            uploadedPhotoCount = uploadedCount,
+            failedPhotoCount = failedCount
+        )
         return true
+    }
+
+    /**
+     * Uploads real device-selected house photos (content:// or file://) to Spring Boot via
+     * POST /api/v1/properties/{remotePropertyId}/images so Admin can inspect them in the Web Dossier.
+     */
+    suspend fun uploadLocalHousePhotosToBackend(
+        localPropertyId: Long,
+        remotePropertyId: Long,
+        accessToken: String
+    ): Pair<Int, Int> {
+        val localImages = propertyDao.getImagesForProperty(localPropertyId)
+        val uploadCandidates = localImages.filter { img ->
+            val ref = img.imageRef.trim()
+            ref.isNotBlank() &&
+                !ref.startsWith("drawable:", ignoreCase = true) &&
+                !ref.startsWith("http://", ignoreCase = true) &&
+                !ref.startsWith("https://", ignoreCase = true) &&
+                !ref.startsWith("/api/", ignoreCase = true)
+        }
+        if (uploadCandidates.isEmpty()) return 0 to 0
+
+        val baseUrl = sessionManager.getBackendBaseUrl()
+        val api = NetworkModule.createApi(baseUrl)
+        val textPlain = "text/plain".toMediaType()
+        var uploaded = 0
+        var failed = 0
+
+        uploadCandidates.forEachIndexed { index, img ->
+            val payload = readLocalImageBytes(img.imageRef)
+            if (payload == null || payload.first.isEmpty()) {
+                failed++
+                return@forEachIndexed
+            }
+            val (bytes, mimeType, fileName) = payload
+            val part = MultipartBody.Part.createFormData(
+                "file",
+                fileName,
+                bytes.toRequestBody(mimeType.toMediaType())
+            )
+            val coverFlag = (index == 0 || img.isCover).toString().toRequestBody(textPlain)
+            val ok = runCatching {
+                val resp = api.uploadPropertyImage("Bearer $accessToken", remotePropertyId, part, coverFlag)
+                resp.isSuccessful && resp.body()?.success == true
+            }.getOrDefault(false)
+            if (ok) uploaded++ else failed++
+        }
+        return uploaded to failed
+    }
+
+    private fun readLocalImageBytes(imageRef: String): Triple<ByteArray, String, String>? {
+        val trimmed = imageRef.trim()
+        return runCatching {
+            if (trimmed.startsWith("content://", ignoreCase = true)) {
+                val resolver = appContext?.contentResolver ?: return null
+                val uri = Uri.parse(trimmed)
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+                val mime = resolver.getType(uri)?.takeIf {
+                    it.equals("image/jpeg", true) || it.equals("image/png", true) || it.equals("image/webp", true)
+                } ?: detectImageMime(bytes)
+                val ext = mimeToExtension(mime)
+                Triple(bytes, mime, "house_photo_${System.currentTimeMillis()}.$ext")
+            } else {
+                val file = if (trimmed.startsWith("file://", ignoreCase = true)) {
+                    File(URI(trimmed))
+                } else {
+                    File(trimmed)
+                }
+                if (!file.exists() || !file.isFile) return null
+                val bytes = file.readBytes()
+                val mime = detectImageMime(bytes)
+                val ext = mimeToExtension(mime)
+                Triple(bytes, mime, file.name.ifBlank { "house_photo.$ext" })
+            }
+        }.getOrNull()
+    }
+
+    private fun detectImageMime(bytes: ByteArray): String {
+        if (bytes.size >= 8 &&
+            (bytes[0].toInt() and 0xFF) == 0x89 &&
+            bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() &&
+            bytes[3] == 0x47.toByte()
+        ) {
+            return "image/png"
+        }
+        if (bytes.size >= 12 &&
+            bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
+            bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
+        ) {
+            return "image/webp"
+        }
+        return "image/jpeg"
+    }
+
+    private fun mimeToExtension(mime: String): String = when (mime.lowercase()) {
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        else -> "jpg"
+    }
+
+    /**
+     * Copies temporary Android Photo Picker content:// URIs into app-private storage so submitted
+     * house photos remain readable after signing out of Owner ('test 1') and signing in as Admin
+     * or browsing the Marketplace.
+     */
+    private fun persistPickedImageRefIfNeeded(ref: String): String {
+        val trimmed = ref.trim()
+        if (!trimmed.startsWith("content://", ignoreCase = true)) return trimmed
+        val ctx = appContext ?: return trimmed
+        return runCatching {
+            val uri = Uri.parse(trimmed)
+            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes == null || bytes.isEmpty()) return trimmed
+            val mime = ctx.contentResolver.getType(uri)?.takeIf {
+                it.equals("image/jpeg", true) || it.equals("image/png", true) || it.equals("image/webp", true)
+            } ?: detectImageMime(bytes)
+            val ext = mimeToExtension(mime)
+            val dir = File(ctx.filesDir, "house_photos").apply { mkdirs() }
+            val dest = File(dir, "house_${UUID.randomUUID()}.$ext")
+            dest.writeBytes(bytes)
+            Uri.fromFile(dest).toString()
+        }.getOrDefault(trimmed)
     }
 
     private suspend fun upsertCachedPropertyFromRemote(
         remote: com.example.data.remote.PropertySummaryDto,
-        fallbackOwnerId: Long
+        fallbackOwnerId: Long,
+        baseUrl: String? = null
     ) {
+        val resolvedBaseUrl = baseUrl ?: sessionManager.getBackendBaseUrl()
         val existingByRemote = propertyDao.getPropertyByRemoteId(remote.id)
         val existingBySubmission = remote.clientSubmissionId?.let { propertyDao.getPropertyByClientSubmissionId(it) }
         val existing = existingByRemote ?: existingBySubmission
@@ -1297,6 +1807,10 @@ class OutbrokerRepository(
         val normalizedStatus = runCatching { PropertyStatus.valueOf(remote.status.uppercase()).name }
             .getOrDefault(PropertyStatus.PENDING_APPROVAL.name)
         val now = System.currentTimeMillis()
+        val resolvedRemoteImages = remote.imageUrls
+            .orEmpty()
+            .map { resolveImageUrl(it, resolvedBaseUrl) }
+            .filter { it.isNotBlank() }
 
         if (existing != null) {
             propertyDao.updateProperty(
@@ -1325,6 +1839,34 @@ class OutbrokerRepository(
                     updatedAt = now
                 )
             )
+            // Once APPROVED, always display the authoritative backend house photos in Discover & Detail.
+            // While unapproved, keep Owner's local device previews if present so thumbnails stay crisp.
+            val currentImages = propertyDao.getImagesForProperty(existing.id)
+            val hasLocalDevicePreviews = currentImages.any {
+                it.imageRef.startsWith("content://", ignoreCase = true) ||
+                    it.imageRef.startsWith("file://", ignoreCase = true)
+            }
+            if (resolvedRemoteImages.isNotEmpty() &&
+                (normalizedStatus == PropertyStatus.APPROVED.name || !hasLocalDevicePreviews)
+            ) {
+                propertyDao.deleteImagesForProperty(existing.id)
+                propertyDao.insertImages(
+                    resolvedRemoteImages.mapIndexed { idx, url ->
+                        PropertyImageEntity(
+                            propertyId = existing.id,
+                            uploaderId = existing.ownerId,
+                            imageRef = url,
+                            isCover = idx == 0,
+                            sortOrder = idx,
+                            verificationStatus = if (remote.locationVerified) {
+                                PhotoVerificationStatus.VERIFIED.name
+                            } else {
+                                PhotoVerificationStatus.UNVERIFIED.name
+                            }
+                        )
+                    }
+                )
+            }
         } else {
             val insertedId = propertyDao.insertProperty(
                 PropertyEntity(
@@ -1355,22 +1897,45 @@ class OutbrokerRepository(
                     updatedAt = now
                 )
             )
+            val imageRefsToStore = resolvedRemoteImages.ifEmpty {
+                listOf(if (remote.propertyType.equals("VILLA", true)) "drawable:villa" else "drawable:apartment")
+            }
             propertyDao.insertImages(
-                listOf(
+                imageRefsToStore.mapIndexed { idx, ref ->
                     PropertyImageEntity(
                         propertyId = insertedId,
                         uploaderId = fallbackOwnerId,
-                        imageRef = if (remote.propertyType.equals("VILLA", true)) "drawable:villa" else "drawable:apartment",
-                        isCover = true,
-                        sortOrder = 0,
+                        imageRef = ref,
+                        isCover = idx == 0,
+                        sortOrder = idx,
                         verificationStatus = if (remote.locationVerified) {
                             PhotoVerificationStatus.VERIFIED.name
                         } else {
                             PhotoVerificationStatus.UNVERIFIED.name
                         }
                     )
-                )
+                }
             )
+        }
+    }
+
+    companion object {
+        fun resolveImageUrl(rawUrl: String, baseUrl: String): String {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isBlank()) return ""
+            if (trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("drawable:", ignoreCase = true) ||
+                trimmed.startsWith("content://", ignoreCase = true)
+            ) {
+                return trimmed
+            }
+            val origin = runCatching {
+                val uri = URI(NetworkModule.normalizeBaseUrl(baseUrl))
+                val portSuffix = if (uri.port != -1 && uri.port != 80 && uri.port != 443) ":${uri.port}" else ""
+                "${uri.scheme}://${uri.host}$portSuffix"
+            }.getOrDefault("http://10.0.2.2:8080")
+            return if (trimmed.startsWith("/")) "$origin$trimmed" else "$origin/$trimmed"
         }
     }
 

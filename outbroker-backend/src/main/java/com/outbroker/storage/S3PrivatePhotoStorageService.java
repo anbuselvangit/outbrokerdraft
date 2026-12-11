@@ -26,13 +26,21 @@ public class S3PrivatePhotoStorageService implements PrivatePhotoStorageService 
 
     @Override
     public void storePrivateJpeg(String storageKey, byte[] jpegBytes) {
+        storePrivateObject(storageKey, jpegBytes, "image/jpeg");
+    }
+
+    @Override
+    public void storePrivateObject(String storageKey, byte[] bytes, String contentType) {
+        String resolvedContentType = (contentType == null || contentType.isBlank())
+                ? "application/octet-stream"
+                : contentType;
         PutObjectRequest request = PutObjectRequest.builder()
                 .bucket(bucket)
                 .key(storageKey)
-                .contentType("image/jpeg")
+                .contentType(resolvedContentType)
                 .cacheControl("no-store")
                 .build();
-        s3Client.putObject(request, RequestBody.fromBytes(jpegBytes));
+        s3Client.putObject(request, RequestBody.fromBytes(bytes));
     }
 
     @Override

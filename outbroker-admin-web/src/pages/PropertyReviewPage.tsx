@@ -7,6 +7,7 @@ import {
   Ban,
   Building2,
   CalendarClock,
+  Camera,
   CheckCircle2,
   Compass,
   ExternalLink,
@@ -30,8 +31,15 @@ import { DocumentStatusBadge, PropertyStatusBadge } from '../components/StatusBa
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useActiveOperationGuard } from '../context/AdminOperationGuardContext';
 import { adminApprovalApi } from '../services/adminApprovalApi';
+import {
+  approveVerificationSubmission,
+  fetchPrivateVerificationPhotoBlobUrl,
+  listVerificationSubmissions,
+  rejectVerificationSubmission,
+} from '../services/adminVerificationApi';
 import { ApiClientError } from '../services/apiClient';
 import type {
+  AdminVerificationSubmission,
   PropertyDocumentItem,
   PropertyReviewDetail,
   SignedDocumentAccess,
@@ -103,11 +111,46 @@ export function PropertyReviewPage({
   const [signedPreview, setSignedPreview] = useState<SignedDocumentAccess | null>(null);
   const [loadingDocId, setLoadingDocId] = useState<number | null>(null);
 
+  // Authenticated house photo blob URLs (revoked on cleanup/unmount)
+  const [housePhotoBlobs, setHousePhotoBlobs] = useState<Record<number, string>>({});
+  const [housePhotoErrors, setHousePhotoErrors] = useState<Record<number, string>>({});
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; label: string } | null>(null);
+
+  // Independent Live CameraX GPS Verification submissions for this property
+  const [verificationSubmissions, setVerificationSubmissions] = useState<AdminVerificationSubmission[]>([]);
+  const [verificationLoading, setVerificationLoading] = useState(false);
+  const [verificationPhotoUrl, setVerificationPhotoUrl] = useState<string | null>(null);
+  const [verificationPhotoError, setVerificationPhotoError] = useState<string | null>(null);
+  const [verificationRejectReason, setVerificationRejectReason] = useState('');
+  const [showVerificationRejectBox, setShowVerificationRejectBox] = useState(false);
+  const [verificationActionError, setVerificationActionError] = useState<string | null>(null);
+
   // Defer PWA Service Worker update reloads while any approval/document mutation or modal is active.
   useActiveOperationGuard(
     isMutating || propertyModal !== null || docModal !== null || loadingDocId !== null,
     'Property approval or document verification'
   );
+
+  const loadVerifications = useCallback(async () => {
+    if (!accessToken) return;
+    if (!isAdmin && !hasPermission('VERIFICATION_LOGS', 'READ')) {
+      setVerificationSubmissions([]);
+      return;
+    }
+    setVerificationLoading(true);
+    try {
+      const all = await listVerificationSubmissions(accessToken, 'ALL');
+      const matching = all
+        .filter((s) => s.propertyId === propertyId)
+        .sort((a, b) => b.id - a.id);
+      setVerificationSubmissions(matching);
+    } catch {
+      // Keep dossier usable even if verification list endpoint returns empty/404 in isolated tests
+      setVerificationSubmissions([]);
+    } finally {
+      setVerificationLoading(false);
+    }
+  }, [accessToken, hasPermission, isAdmin, propertyId]);
 
   const loadDetail = useCallback(async () => {
     if (!accessToken) return;
@@ -126,7 +169,164 @@ export function PropertyReviewPage({
 
   useEffect(() => {
     void loadDetail();
-  }, [loadDetail]);
+    void loadVerifications();
+  }, [loadDetail, loadVerifications]);
+
+  // Stream uploaded house photographs via authenticated Bearer fetch (cache: 'no-store') and revoke on cleanup
+  useEffect(() => {
+    if (!accessToken || !detail || detail.images.length === 0) {
+      setHousePhotoBlobs({});
+      setHousePhotoErrors({});
+      return;
+    }
+    const controller = new AbortController();
+    const createdUrls: string[] = [];
+    let cancelled = false;
+
+    const loadAllHousePhotos = async () => {
+      const nextBlobs: Record<number, string> = {};
+      const nextErrors: Record<number, string> = {};
+
+      await Promise.all(
+        detail.images.map(async (img) => {
+          if (!isSafePreviewUrl(img.imageUrl)) {
+            nextErrors[img.id] = 'Unsupported media reference';
+            return;
+          }
+          try {
+            const blobUrl = await adminApprovalApi.fetchPropertyImageBlobUrl(
+              accessToken,
+              img.imageUrl,
+              controller.signal
+            );
+            if (cancelled) {
+              URL.revokeObjectURL(blobUrl);
+              return;
+            }
+            createdUrls.push(blobUrl);
+            nextBlobs[img.id] = blobUrl;
+          } catch (err) {
+            if (!cancelled) {
+              nextErrors[img.id] =
+                err instanceof Error ? err.message : 'Unable to load house photo.';
+            }
+          }
+        })
+      );
+
+      if (!cancelled) {
+        setHousePhotoBlobs(nextBlobs);
+        setHousePhotoErrors(nextErrors);
+      }
+    };
+
+    void loadAllHousePhotos();
+    return () => {
+      cancelled = true;
+      controller.abort();
+      createdUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [accessToken, detail]);
+
+  const latestVerification = verificationSubmissions[0] ?? null;
+
+  // Stream latest live CameraX GPS verification photo via private authenticated endpoint (cache: 'no-store')
+  useEffect(() => {
+    if (!accessToken || !latestVerification) {
+      setVerificationPhotoUrl(null);
+      setVerificationPhotoError(null);
+      return;
+    }
+    const controller = new AbortController();
+    let activeBlobUrl: string | null = null;
+    let cancelled = false;
+
+    const loadLiveProof = async () => {
+      setVerificationPhotoError(null);
+      try {
+        const blobUrl = await fetchPrivateVerificationPhotoBlobUrl(
+          accessToken,
+          latestVerification.id,
+          controller.signal
+        );
+        if (cancelled) {
+          URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        activeBlobUrl = blobUrl;
+        setVerificationPhotoUrl(blobUrl);
+      } catch (err) {
+        if (!cancelled) {
+          setVerificationPhotoUrl(null);
+          setVerificationPhotoError(
+            err instanceof Error ? err.message : 'Unable to load live verification photo.'
+          );
+        }
+      }
+    };
+
+    void loadLiveProof();
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (activeBlobUrl) {
+        URL.revokeObjectURL(activeBlobUrl);
+      }
+    };
+  }, [accessToken, latestVerification]);
+
+  const handleIndependentVerificationApprove = async () => {
+    if (!accessToken || !latestVerification) return;
+    setIsMutating(true);
+    setVerificationActionError(null);
+    setActionSuccess(null);
+    try {
+      await approveVerificationSubmission(
+        accessToken,
+        latestVerification.id,
+        'Live CameraX GPS verification approved from Property Review Dossier.'
+      );
+      setActionSuccess(
+        'Live CameraX GPS verification approved independently. Property listing status remains unchanged until you separately approve the Property.'
+      );
+      await Promise.all([loadDetail(), loadVerifications()]);
+      onActionCompleted();
+    } catch (err) {
+      setVerificationActionError(
+        err instanceof Error ? err.message : 'Unable to approve live verification submission.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleIndependentVerificationReject = async () => {
+    if (!accessToken || !latestVerification) return;
+    const reason = verificationRejectReason.trim();
+    if (reason.length < 5) {
+      setVerificationActionError('Please enter a verification rejection reason (minimum 5 characters).');
+      return;
+    }
+    setIsMutating(true);
+    setVerificationActionError(null);
+    setActionSuccess(null);
+    try {
+      await rejectVerificationSubmission(accessToken, latestVerification.id, reason);
+      setVerificationRejectReason('');
+      setShowVerificationRejectBox(false);
+      setActionSuccess(
+        'Live CameraX GPS verification rejected independently. Owner must recapture live GPS proof.'
+      );
+      await Promise.all([loadDetail(), loadVerifications()]);
+      onActionCompleted();
+    } catch (err) {
+      setVerificationActionError(
+        err instanceof Error ? err.message : 'Unable to reject live verification submission.'
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  };
 
   const handleMutationError = (err: unknown, fallback: string) => {
     if (err instanceof ApiClientError && err.status === 409) {
@@ -717,40 +917,64 @@ export function PropertyReviewPage({
             </div>
           )}
 
-          {/* Property Media Gallery */}
-          <div className="mt-5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#71717A]">
-              <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-              Property Photos ({images.length})
+          {/* Property House Photographs Gallery (Category A — Authenticated Private Fetch) */}
+          <div className="mt-5" data-testid="property-house-photos-section">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#71717A]">
+                <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                Submitted House Photographs ({images.length})
+              </div>
+              <span className="rounded-full bg-[#F4F4F5] px-2.5 py-0.5 text-[11px] font-medium text-[#52525B]">
+                {property.status === 'APPROVED'
+                  ? 'Visible in Public Discover'
+                  : 'Private until Property Approval'}
+              </span>
             </div>
             {images.length > 0 ? (
-              <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {images.map((img) => (
-                  <div
-                    key={img.id}
-                    className="overflow-hidden rounded-xl border border-[#E4E4E7] bg-[#F8F9FA]"
-                  >
-                    {isSafePreviewUrl(img.imageUrl) ? (
-                      <img
-                        src={img.imageUrl}
-                        alt={`Property photo ${img.id}`}
-                        className="h-28 w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-28 items-center justify-center text-xs text-[#71717A]">
-                        Media #{img.id}
+              <div className="mt-2.5 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {images.map((img) => {
+                  const blobUrl = housePhotoBlobs[img.id];
+                  const photoErr = housePhotoErrors[img.id];
+                  const label = img.cover ? 'Cover House Photo' : `House Photo #${img.sortOrder + 1}`;
+                  return (
+                    <div
+                      key={img.id}
+                      data-testid={`house-photo-card-${img.id}`}
+                      className="overflow-hidden rounded-xl border border-[#E4E4E7] bg-[#F8F9FA]"
+                    >
+                      {blobUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setLightboxImage({ url: blobUrl, label })}
+                          className="block w-full text-left focus:outline-none focus:ring-2 focus:ring-[#D32F2F]"
+                        >
+                          <img
+                            src={blobUrl}
+                            alt={label}
+                            data-testid={`house-photo-img-${img.id}`}
+                            className="h-32 w-full object-cover transition hover:opacity-90"
+                          />
+                        </button>
+                      ) : photoErr ? (
+                        <div className="flex h-32 items-center justify-center px-2 text-center text-xs text-[#B71C1C]">
+                          {photoErr}
+                        </div>
+                      ) : (
+                        <div className="flex h-32 items-center justify-center text-xs text-[#71717A]">
+                          Loading secure photo...
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] text-[#52525B]">
+                        <span className="font-medium">{img.cover ? 'Cover Photo' : `Photo #${img.sortOrder + 1}`}</span>
+                        <span className="font-semibold">{img.verificationStatus}</span>
                       </div>
-                    )}
-                    <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] text-[#52525B]">
-                      <span>{img.cover ? 'Cover Photo' : `Photo #${img.sortOrder + 1}`}</span>
-                      <span className="font-semibold">{img.verificationStatus}</span>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <p className="mt-1.5 text-xs italic text-[#71717A]">
-                No property photos attached to this submission.
+                No house photographs uploaded for this submission yet.
               </p>
             )}
           </div>
@@ -904,6 +1128,194 @@ export function PropertyReviewPage({
           </section>
         </div>
       </div>
+
+      {/* INDEPENDENT LIVE CAMERAX GPS VERIFICATION PROOF (Category B) */}
+      <section
+        className="rounded-2xl border border-[#E4E4E7] bg-white p-5 shadow-xs"
+        aria-labelledby="section-live-verification-heading"
+        data-testid="live-verification-proof-section"
+      >
+        <div className="flex flex-col gap-2 border-b border-[#E4E4E7] pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <Camera className="h-4 w-4 text-[#D32F2F]" aria-hidden="true" />
+            <h3
+              id="section-live-verification-heading"
+              className="text-sm font-bold uppercase tracking-wide text-[#18181B]"
+            >
+              Live CameraX GPS Verification Proof (Independent Approval)
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span
+              data-testid="dossier-verification-status-badge"
+              className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                latestVerification?.status === 'APPROVED' || property.locationVerified
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : latestVerification?.status === 'PENDING_ADMIN_REVIEW'
+                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                    : latestVerification?.status === 'REJECTED' ||
+                        latestVerification?.status === 'AUTO_REJECTED'
+                      ? 'bg-[#FFEBEE] text-[#B71C1C] border border-red-200'
+                      : 'bg-zinc-100 text-zinc-700 border border-zinc-200'
+              }`}
+            >
+              Verification: {latestVerification?.status ?? (property.locationVerified ? 'APPROVED' : 'NOT SUBMITTED')}
+            </span>
+            <span className="rounded-full border border-[#E4E4E7] bg-[#F8F9FA] px-2.5 py-0.5 font-semibold text-[#3F3F46]">
+              Property Listing: {property.status}
+            </span>
+          </div>
+        </div>
+
+        <p className="mt-3 text-xs text-[#52525B]">
+          <strong>Two Independent Approvals:</strong> Approving Live Verification updates GPS verification status only and{' '}
+          <strong>never</strong> publishes the property listing. Approving the Property above publishes the listing and its house photos only after Live Verification is approved.
+        </p>
+
+        {verificationActionError && (
+          <div className="mt-3 rounded-lg border border-red-200 bg-[#FFEBEE] px-3 py-2 text-xs text-[#B71C1C]">
+            {verificationActionError}
+          </div>
+        )}
+
+        {verificationLoading ? (
+          <div className="py-6 text-center text-xs text-[#71717A]">
+            Loading live CameraX GPS verification submissions...
+          </div>
+        ) : !latestVerification ? (
+          <div className="mt-3 rounded-xl border border-dashed border-[#E4E4E7] bg-[#F8F9FA] p-4 text-xs text-[#52525B]">
+            No live CameraX GPS verification photo has been submitted for this property yet. The Owner must capture a live on-site photo from the Android app before the property can be approved.
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="overflow-hidden rounded-xl border border-[#E4E4E7] bg-[#F8F9FA]">
+              {verificationPhotoUrl ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      url: verificationPhotoUrl,
+                      label: `Live CameraX Verification Proof #${latestVerification.id}`,
+                    })
+                  }
+                  className="block w-full text-left focus:outline-none focus:ring-2 focus:ring-[#D32F2F]"
+                >
+                  <img
+                    src={verificationPhotoUrl}
+                    alt={`Live CameraX GPS verification proof #${latestVerification.id}`}
+                    data-testid="dossier-live-verification-img"
+                    className="h-48 w-full object-cover"
+                  />
+                </button>
+              ) : (
+                <div className="flex h-48 items-center justify-center px-3 text-center text-xs text-[#71717A]">
+                  {verificationPhotoError ?? 'Streaming private verification proof...'}
+                </div>
+              )}
+              <div className="border-t border-[#E4E4E7] px-3 py-1.5 text-[11px] font-medium text-[#52525B]">
+                Private CameraX Capture #{latestVerification.id} (no-store)
+              </div>
+            </div>
+
+            <div className="space-y-2 md:col-span-2">
+              <dl className="grid grid-cols-2 gap-2 rounded-xl border border-[#E4E4E7] bg-[#F8F9FA] p-3 text-xs sm:grid-cols-3">
+                <div>
+                  <dt className="text-[#71717A]">Captured GPS</dt>
+                  <dd className="font-mono font-semibold text-[#18181B]">
+                    {latestVerification.capturedLat.toFixed(5)}, {latestVerification.capturedLng.toFixed(5)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#71717A]">Distance to Pin</dt>
+                  <dd className="font-semibold text-[#18181B]">
+                    {latestVerification.distanceMeters != null
+                      ? `${latestVerification.distanceMeters.toFixed(1)} m`
+                      : '—'}{' '}
+                    (max {latestVerification.geofenceRadiusMeters} m)
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#71717A]">GPS Accuracy</dt>
+                  <dd className="font-semibold text-[#18181B]">
+                    ±{latestVerification.accuracyMeters.toFixed(1)} m
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#71717A]">Photo SHA-256</dt>
+                  <dd className="font-mono font-semibold text-[#18181B]">
+                    {latestVerification.sha256 ? `${latestVerification.sha256.slice(0, 12)}…` : '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#71717A]">Captured At</dt>
+                  <dd className="font-medium text-[#18181B]">
+                    {formatAdminDateTime(latestVerification.capturedAt)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#71717A]">Challenge Nonce</dt>
+                  <dd className="truncate font-mono font-semibold text-[#18181B]">
+                    {latestVerification.nonce || '—'}
+                  </dd>
+                </div>
+              </dl>
+
+              {latestVerification.rejectionReason && (
+                <div className="rounded-lg border border-red-200 bg-[#FFEBEE] px-3 py-2 text-xs text-[#B71C1C]">
+                  <strong>Verification Rejection Note:</strong> {latestVerification.rejectionReason}
+                </div>
+              )}
+
+              {isAdmin && latestVerification.status === 'PENDING_ADMIN_REVIEW' && (
+                <div className="space-y-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isMutating}
+                      onClick={() => void handleIndependentVerificationApprove()}
+                      data-testid="dossier-approve-verification-btn"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Approve Live Verification Only
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isMutating}
+                      onClick={() => setShowVerificationRejectBox((v) => !v)}
+                      data-testid="dossier-reject-verification-toggle-btn"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-[#FFEBEE] px-3.5 py-2 text-xs font-semibold text-[#B71C1C] transition hover:bg-red-100 disabled:opacity-60"
+                    >
+                      <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      Reject Live Verification
+                    </button>
+                  </div>
+                  {showVerificationRejectBox && (
+                    <div className="flex flex-col gap-2 rounded-xl border border-red-200 bg-[#FFEBEE]/50 p-3 sm:flex-row">
+                      <input
+                        type="text"
+                        value={verificationRejectReason}
+                        onChange={(e) => setVerificationRejectReason(e.target.value)}
+                        placeholder="Enter reason for rejecting live GPS photo (min 5 chars)..."
+                        className="flex-1 rounded-lg border border-[#E4E4E7] bg-white px-3 py-1.5 text-xs text-[#18181B]"
+                      />
+                      <button
+                        type="button"
+                        disabled={isMutating}
+                        onClick={() => void handleIndependentVerificationReject()}
+                        data-testid="dossier-reject-verification-confirm-btn"
+                        className="rounded-lg bg-[#B71C1C] px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-60"
+                      >
+                        Confirm Rejection
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* SECTION D: Document Verification Module */}
       <section
@@ -1503,6 +1915,41 @@ export function PropertyReviewPage({
                   Open Signed File
                 </a>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* House Photo / Live Verification Lightbox Modal */}
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxImage.label}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#E4E4E7] px-5 py-3">
+              <h3 className="text-sm font-bold text-[#18181B]">{lightboxImage.label}</h3>
+              <button
+                type="button"
+                aria-label="Close photo preview"
+                onClick={() => setLightboxImage(null)}
+                className="rounded-lg p-1 text-[#71717A] hover:bg-[#F4F4F5]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="bg-[#18181B] p-4">
+              <img
+                src={lightboxImage.url}
+                alt={lightboxImage.label}
+                className="mx-auto max-h-[72vh] w-auto rounded-lg object-contain"
+              />
             </div>
           </div>
         </div>

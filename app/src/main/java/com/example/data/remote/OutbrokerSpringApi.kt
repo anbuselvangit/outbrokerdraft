@@ -36,6 +36,11 @@ interface OutbrokerSpringApi {
         @Body request: LoginRequestDto
     ): Response<ApiEnvelopeDto<AuthResponseDto>>
 
+    @POST("auth/dev-login")
+    suspend fun devLogin(
+        @Body request: DevLoginRequestDto
+    ): Response<ApiEnvelopeDto<AuthResponseDto>>
+
     @POST("auth/refresh")
     suspend fun refreshSession(
         @Body request: RefreshTokenRequestDto
@@ -90,6 +95,15 @@ interface OutbrokerSpringApi {
         @Header("Authorization") bearerToken: String,
         @Body request: PropertySubmitDto
     ): Response<ApiEnvelopeDto<PropertySummaryDto>>
+
+    @Multipart
+    @POST("properties/{id}/images")
+    suspend fun uploadPropertyImage(
+        @Header("Authorization") bearerToken: String,
+        @Path("id") propertyId: Long,
+        @Part file: MultipartBody.Part,
+        @Part("cover") cover: RequestBody? = null
+    ): Response<ApiEnvelopeDto<PropertyImageUploadDto>>
 
     @PUT("properties/{id}")
     suspend fun editProperty(
@@ -170,6 +184,20 @@ data class RegisterRequestDto(
 )
 
 data class LoginRequestDto(val email: String, val password: String)
+data class DevLoginRequestDto(
+    val email: String,
+    val password: String,
+    val role: String,
+    val fullName: String? = null
+)
+data class PropertyImageUploadDto(
+    val id: Long,
+    val imageUrl: String,
+    val cover: Boolean = false,
+    val sortOrder: Int = 0,
+    val verificationStatus: String = "UNVERIFIED",
+    val createdAt: String? = null
+)
 data class RefreshTokenRequestDto(val refreshToken: String)
 data class ForgotPasswordRequestDto(val email: String)
 data class ResetPasswordRequestDto(val email: String, val resetCode: String, val newPassword: String)
@@ -269,7 +297,8 @@ data class PropertySummaryDto(
     val approvedAt: String? = null,
     val submissionCount: Int = 1,
     val version: Long = 0L,
-    val clientSubmissionId: String? = null
+    val clientSubmissionId: String? = null,
+    val imageUrls: List<String>? = null
 )
 
 data class PagedPropertiesDto(

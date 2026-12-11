@@ -8,7 +8,16 @@ import type {
   PropertyReviewDetail,
   SignedDocumentAccess,
 } from '../types/admin';
-import { apiRequest } from './apiClient';
+import { ApiClientError, apiRequest, getApiBaseUrl } from './apiClient';
+
+function resolveApiOrigin(): string {
+  const base = getApiBaseUrl();
+  try {
+    return new URL(base).origin;
+  } catch {
+    return base.replace(/\/api\/v1\/?$/, '');
+  }
+}
 
 function buildQueryString(params: Record<string, string | number | undefined | null>): string {
   const sp = new URLSearchParams();
@@ -67,6 +76,44 @@ export const adminApprovalApi = {
       throw new Error('Property review details not found.');
     }
     return envelope.data;
+  },
+
+  /**
+   * Streams an uploaded house photograph with the Admin Bearer token and cache: 'no-store'
+   * so private PENDING_APPROVAL house photos render securely inside the Review Dossier.
+   * Caller MUST revoke the returned object URL via URL.revokeObjectURL on cleanup/unmount.
+   */
+  async fetchPropertyImageBlobUrl(
+    accessToken: string,
+    imageUrl: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const trimmed = imageUrl.trim();
+    const resolvedUrl =
+      trimmed.startsWith('http://') || trimmed.startsWith('https://')
+        ? trimmed
+        : `${resolveApiOrigin()}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
+
+    const response = await fetch(resolvedUrl, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      signal,
+      headers: {
+        Accept: 'image/jpeg,image/png,image/webp,image/*',
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      throw new ApiClientError(
+        `Unable to load property house photo (HTTP ${response.status}).`,
+        response.status
+      );
+    }
+
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
   },
 
   async startReview(

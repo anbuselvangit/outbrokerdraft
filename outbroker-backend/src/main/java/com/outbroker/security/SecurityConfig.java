@@ -76,11 +76,15 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/health", "/actuator/health", "/actuator/info").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/search/properties").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/properties/mine").authenticated()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/properties/{propertyId:[0-9]+}").permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/properties/{propertyId:[0-9]+}",
+                                "/api/v1/properties/{propertyId:[0-9]+}/images/{imageId:[0-9]+}/content"
+                        ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/admin/auth/setup-status").permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",
+                                "/api/v1/auth/dev-login",
                                 "/api/v1/auth/refresh",
                                 "/api/v1/auth/forgot-password",
                                 "/api/v1/auth/reset-password",

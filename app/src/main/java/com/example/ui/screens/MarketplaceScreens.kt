@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.Button
@@ -107,7 +108,9 @@ fun MarketplaceDiscoverScreen(
     onOpenProperty: (Long) -> Unit,
     onToggleFavourite: (Long) -> Unit,
     onToggleCompare: (Long) -> Unit,
-    onOpenCompareScreen: () -> Unit
+    onOpenCompareScreen: () -> Unit,
+    onRefresh: () -> Unit = {},
+    isRefreshing: Boolean = false
 ) {
     var showMapMode by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -139,6 +142,22 @@ fun MarketplaceDiscoverScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f).testTag("marketplace_search_input")
                     )
+                    Surface(
+                        color = OutbrokerRedContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("marketplace_refresh_button")
+                            .clickable(enabled = !isRefreshing) { onRefresh() }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh approved listings from server",
+                                tint = OutbrokerRed
+                            )
+                        }
+                    }
                     Surface(
                         color = if (showMapMode) OutbrokerRed else OutbrokerRedContainer,
                         shape = RoundedCornerShape(12.dp),

@@ -10,6 +10,14 @@ public interface PrivatePhotoStorageService {
 
     byte[] loadPrivateJpeg(String storageKey);
 
+    default void storePrivateObject(String storageKey, byte[] bytes, String contentType) {
+        storePrivateJpeg(storageKey, bytes);
+    }
+
+    default byte[] loadPrivateObject(String storageKey) {
+        return loadPrivateJpeg(storageKey);
+    }
+
     void deletePrivateObject(String storageKey);
 
     String storageBackendName();

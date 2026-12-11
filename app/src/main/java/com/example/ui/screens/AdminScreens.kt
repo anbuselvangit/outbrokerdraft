@@ -578,6 +578,51 @@ private fun AdminApprovalVerificationWorkbench(
                         InspectRow("Owner Identity", "${target.ownerName} • ${target.ownerPhone} • ${target.ownerEmail}")
                         InspectRow("Submitted At", formatTimestamp(p.updatedAt))
                         Text(p.description, style = MaterialTheme.typography.bodySmall, color = InkSecondary)
+                        if (p.statusEnum != PropertyStatus.APPROVED) {
+                            HorizontalDivider(color = BorderHairline)
+                            Button(
+                                onClick = {
+                                    onDecide(
+                                        p.id,
+                                        PropertyStatus.APPROVED,
+                                        "House photos & property details verified. Approved and published live."
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = StatusApprovedText, contentColor = PureWhite),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_quick_approve_button")
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Approve & Publish Live", fontWeight = FontWeight.Bold)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        reasonInput = ""
+                                        pendingDecisionType = PropertyStatus.CHANGES_REQUESTED
+                                    },
+                                    border = BorderStroke(1.dp, StatusChangesText),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusChangesText),
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("admin_quick_changes_button")
+                                ) {
+                                    Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Changes")
+                                }
+                                Button(
+                                    onClick = {
+                                        reasonInput = ""
+                                        pendingDecisionType = PropertyStatus.REJECTED
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("admin_quick_reject_button")
+                                ) {
+                                    Icon(Icons.Filled.GppBad, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Reject")
+                                }
+                            }
+                        }
                     }
                 }
             }

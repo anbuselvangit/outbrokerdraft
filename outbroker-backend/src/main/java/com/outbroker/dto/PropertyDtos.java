@@ -85,8 +85,48 @@ public final class PropertyDtos {
             Long version,
             String clientSubmissionId,
             Instant deletedAt,
-            String deletionReason
-    ) {}
+            String deletionReason,
+            List<String> imageUrls
+    ) {
+        public PropertySummaryDto(
+                Long id,
+                Long ownerId,
+                String title,
+                String description,
+                String purpose,
+                String propertyType,
+                Long priceAmount,
+                Long depositAmount,
+                short bhk,
+                short bathrooms,
+                int areaSqft,
+                String furnishing,
+                String city,
+                String state,
+                String locality,
+                String address,
+                double latitude,
+                double longitude,
+                String status,
+                boolean verifiedBadge,
+                boolean locationVerified,
+                String rejectionReason,
+                Instant submittedAt,
+                Instant updatedAt,
+                Instant approvedAt,
+                int submissionCount,
+                Long version,
+                String clientSubmissionId,
+                Instant deletedAt,
+                String deletionReason
+        ) {
+            this(id, ownerId, title, description, purpose, propertyType, priceAmount, depositAmount,
+                    bhk, bathrooms, areaSqft, furnishing, city, state, locality, address, latitude,
+                    longitude, status, verifiedBadge, locationVerified, rejectionReason, submittedAt,
+                    updatedAt, approvedAt, submissionCount, version, clientSubmissionId, deletedAt,
+                    deletionReason, List.of());
+        }
+    }
 
     public record ApprovalQueueItemDto(
             Long propertyId,

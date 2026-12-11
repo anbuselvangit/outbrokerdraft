@@ -2,3 +2,7 @@ logging:
   level:
     com.outbroker: DEBUG
     org.springframework.web: INFO
+
+outbroker:
+  customer-auth:
+    dev-quick-login-enabled: ${OUTBROKER_DEV_QUICK_LOGIN_ENABLED:true}

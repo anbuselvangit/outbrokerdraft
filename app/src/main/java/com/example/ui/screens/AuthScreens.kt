@@ -24,9 +24,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Architecture
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -69,6 +71,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.model.UserRole
 import com.example.ui.components.OutbrokerBrandWordmark
 import com.example.ui.theme.BorderHairline
@@ -81,6 +84,8 @@ import com.example.ui.theme.OutbrokerRedDark
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.StatusApprovedBg
 import com.example.ui.theme.StatusApprovedText
+import com.example.ui.theme.StatusPendingBg
+import com.example.ui.theme.StatusPendingText
 import com.example.ui.theme.StatusRejectedBg
 import com.example.ui.theme.StatusRejectedText
 import com.example.ui.viewmodel.PasswordResetUiState
@@ -91,14 +96,21 @@ fun AuthGatewayScreen(
     onLogin: (email: String, password: String, onError: (String) -> Unit) -> Unit,
     onRegister: (String, String, String, String, UserRole, String, (String) -> Unit) -> Unit,
     onOpenForgotPassword: (prefillEmail: String) -> Unit,
-    onOpenBlueprint: () -> Unit
+    onOpenBlueprint: () -> Unit,
+    onDevDummyLogin: (email: String, password: String, role: UserRole, onError: (String) -> Unit) -> Unit = { _, _, _, _ -> },
+    backendBaseUrl: String = BuildConfig.OUTBROKER_API_BASE_URL,
+    backendHealthStatus: String? = null,
+    onSaveBackendUrl: (String) -> Unit = {},
+    onCheckBackendHealth: (String) -> Unit = {}
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var editableBackendUrl by remember(backendBaseUrl) { mutableStateOf(backendBaseUrl) }
 
     // Login state (empty by default — zero prefilled or hardcoded demo credentials)
     var loginEmail by rememberSaveable { mutableStateOf("") }
     var loginPassword by rememberSaveable { mutableStateOf("") }
+    var devRole by remember { mutableStateOf(UserRole.OWNER) }
 
     // Register state
     var regName by rememberSaveable { mutableStateOf("") }
@@ -203,6 +215,90 @@ fun AuthGatewayScreen(
                             ) {
                                 Text("Forgot / Reset Password?", color = OutbrokerRed)
                             }
+                            if (BuildConfig.DEBUG) {
+                                Spacer(Modifier.height(10.dp))
+                                HorizontalDivider(color = BorderHairline)
+                                Spacer(Modifier.height(12.dp))
+                                Surface(
+                                    color = StatusPendingBg,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, StatusPendingText.copy(alpha = 0.28f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Science,
+                                                contentDescription = null,
+                                                tint = StatusPendingText,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "DEV MODE — STANDALONE DUMMY SIGN IN",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = StatusPendingText
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "Dev Test Login: enter test 1 / 123456 for Owner (or any email & password + role below), or admin / 123456 to open the Debug Emulator Admin Review Sandbox and approve submitted photos.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = InkSecondary
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            listOf(
+                                                UserRole.OWNER,
+                                                UserRole.BUYER,
+                                                UserRole.TENANT,
+                                                UserRole.SELLER,
+                                                UserRole.BROKER
+                                            ).forEach { roleOption ->
+                                                FilterChip(
+                                                    selected = devRole == roleOption,
+                                                    onClick = { devRole = roleOption; errorMessage = null },
+                                                    label = { Text(roleOption.label) },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = OutbrokerRed,
+                                                        selectedLabelColor = PureWhite
+                                                    ),
+                                                    modifier = Modifier.testTag("dev_role_chip_${roleOption.name.lowercase()}")
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        OutlinedButton(
+                                            onClick = {
+                                                errorMessage = null
+                                                onDevDummyLogin(loginEmail, loginPassword, devRole) { errorMessage = it }
+                                            },
+                                            border = BorderStroke(1.5.dp, OutbrokerRed),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = PureWhite,
+                                                contentColor = OutbrokerRed
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("dev_dummy_sign_in_button")
+                                        ) {
+                                            Icon(Icons.Filled.Science, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Dummy Sign In (${devRole.label})",
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         } else {
                             Text(
                                 text = "Select Your Role",
@@ -301,7 +397,86 @@ fun AuthGatewayScreen(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            if (BuildConfig.DEBUG) {
+                Spacer(Modifier.height(16.dp))
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.CloudDone, contentDescription = null, tint = OutbrokerRed, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Local Backend Server (Dev)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = OutbrokerRedDark
+                            )
+                        }
+                        Text(
+                            text = "Emulator on your Windows laptop uses http://10.0.2.2:8080/api/v1/ (start with start-outbroker.bat). On a physical phone or cloud preview, enter your LAN IP or HTTPS tunnel URL.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkSecondary
+                        )
+                        OutlinedTextField(
+                            value = editableBackendUrl,
+                            onValueChange = { editableBackendUrl = it },
+                            label = { Text("Backend API Base URL") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("auth_backend_url_input")
+                        )
+                        if (!backendHealthStatus.isNullOrBlank()) {
+                            Surface(
+                                color = if (backendHealthStatus.contains("Online", ignoreCase = true) ||
+                                    backendHealthStatus.contains("Healthy", ignoreCase = true) ||
+                                    backendHealthStatus.contains("UP", ignoreCase = true)
+                                ) StatusApprovedBg else StatusRejectedBg,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = backendHealthStatus,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (backendHealthStatus.contains("Online", ignoreCase = true) ||
+                                        backendHealthStatus.contains("Healthy", ignoreCase = true) ||
+                                        backendHealthStatus.contains("UP", ignoreCase = true)
+                                    ) StatusApprovedText else StatusRejectedText,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onSaveBackendUrl(editableBackendUrl) },
+                                border = BorderStroke(1.dp, OutbrokerRed),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed),
+                                modifier = Modifier.weight(1f).height(46.dp).testTag("auth_save_backend_url_button")
+                            ) {
+                                Text("Save URL")
+                            }
+                            Button(
+                                onClick = {
+                                    onSaveBackendUrl(editableBackendUrl)
+                                    onCheckBackendHealth(editableBackendUrl)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = OutbrokerRed, contentColor = PureWhite),
+                                modifier = Modifier.weight(1f).height(46.dp).testTag("auth_test_backend_button")
+                            ) {
+                                Text("Test Server")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = PureWhite),

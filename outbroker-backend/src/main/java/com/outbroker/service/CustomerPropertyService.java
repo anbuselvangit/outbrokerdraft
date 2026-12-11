@@ -10,14 +10,17 @@ import com.outbroker.entity.PropertyReport;
 import com.outbroker.entity.User;
 import com.outbroker.entity.UserRole;
 import com.outbroker.entity.VerificationAuditHistory;
+import com.outbroker.entity.PropertyImage;
 import com.outbroker.repository.PropertyAmenityRepository;
 import com.outbroker.repository.PropertyApprovalHistoryRepository;
+import com.outbroker.repository.PropertyImageRepository;
 import com.outbroker.repository.PropertyLocationHistoryRepository;
 import com.outbroker.repository.PropertyReportRepository;
 import com.outbroker.repository.PropertyRepository;
 import com.outbroker.repository.UserRepository;
 import com.outbroker.repository.VerificationAuditHistoryRepository;
 import jakarta.persistence.criteria.Predicate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -27,8 +30,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -52,6 +58,7 @@ public class CustomerPropertyService {
     private final VerificationAuditHistoryRepository verificationAuditHistoryRepository;
     private final PropertyReportRepository propertyReportRepository;
     private final UserRepository userRepository;
+    private final PropertyImageRepository propertyImageRepository;
 
     public CustomerPropertyService(
             PropertyRepository propertyRepository,
@@ -62,6 +69,21 @@ public class CustomerPropertyService {
             PropertyReportRepository propertyReportRepository,
             UserRepository userRepository
     ) {
+        this(propertyRepository, amenityRepository, approvalHistoryRepository, locationHistoryRepository,
+                verificationAuditHistoryRepository, propertyReportRepository, userRepository, null);
+    }
+
+    @Autowired
+    public CustomerPropertyService(
+            PropertyRepository propertyRepository,
+            PropertyAmenityRepository amenityRepository,
+            PropertyApprovalHistoryRepository approvalHistoryRepository,
+            PropertyLocationHistoryRepository locationHistoryRepository,
+            VerificationAuditHistoryRepository verificationAuditHistoryRepository,
+            PropertyReportRepository propertyReportRepository,
+            UserRepository userRepository,
+            PropertyImageRepository propertyImageRepository
+    ) {
         this.propertyRepository = propertyRepository;
         this.amenityRepository = amenityRepository;
         this.approvalHistoryRepository = approvalHistoryRepository;
@@ -69,6 +91,7 @@ public class CustomerPropertyService {
         this.verificationAuditHistoryRepository = verificationAuditHistoryRepository;
         this.propertyReportRepository = propertyReportRepository;
         this.userRepository = userRepository;
+        this.propertyImageRepository = propertyImageRepository;
     }
 
     @Transactional
@@ -314,18 +337,20 @@ public class CustomerPropertyService {
                 .orElseThrow(() -> new ApiExceptions.ResourceNotFoundException("Property not found."));
         boolean isOwner = requesterUserId != null && property.getOwnerId().equals(requesterUserId);
         if (isOwner) {
-            return AdminPropertyApprovalService.toPropertySummary(property);
+            return AdminPropertyApprovalService.toPropertySummary(property, loadImageUrlsForProperty(property.getId()));
         }
         if (!"APPROVED".equalsIgnoreCase(property.getStatus())) {
             throw new ApiExceptions.ResourceNotFoundException("Property not found.");
         }
-        return AdminPropertyApprovalService.toPropertySummary(property);
+        return AdminPropertyApprovalService.toPropertySummary(property, loadImageUrlsForProperty(property.getId()));
     }
 
     @Transactional(readOnly = true)
     public List<PropertyDtos.PropertySummaryDto> getOwnerProperties(Long ownerId) {
-        return propertyRepository.findByOwnerIdAndStatusNotOrderBySubmittedAtDesc(ownerId, "DELETED").stream()
-                .map(AdminPropertyApprovalService::toPropertySummary)
+        List<Property> props = propertyRepository.findByOwnerIdAndStatusNotOrderBySubmittedAtDesc(ownerId, "DELETED");
+        Map<Long, List<String>> imageMap = loadImageUrlsByPropertyIds(props);
+        return props.stream()
+                .map(p -> AdminPropertyApprovalService.toPropertySummary(p, imageMap.getOrDefault(p.getId(), List.of())))
                 .toList();
     }
 
@@ -375,13 +400,50 @@ public class CustomerPropertyService {
                 PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "approvedAt"))
         );
 
+        Map<Long, List<String>> imageMap = loadImageUrlsByPropertyIds(result.getContent());
         return new PropertyDtos.PagedResponse<>(
-                result.getContent().stream().map(AdminPropertyApprovalService::toPropertySummary).toList(),
+                result.getContent().stream()
+                        .map(p -> AdminPropertyApprovalService.toPropertySummary(p, imageMap.getOrDefault(p.getId(), List.of())))
+                        .toList(),
                 result.getNumber(),
                 result.getSize(),
                 result.getTotalElements(),
                 result.getTotalPages()
         );
+    }
+
+    private List<String> loadImageUrlsForProperty(Long propertyId) {
+        if (propertyImageRepository == null || propertyId == null) {
+            return List.of();
+        }
+        return propertyImageRepository.findByPropertyIdOrderBySortOrderAscIdAsc(propertyId).stream()
+                .map(PropertyImageService::toPublicOrAuthUrl)
+                .filter(url -> !url.isBlank())
+                .toList();
+    }
+
+    private Map<Long, List<String>> loadImageUrlsByPropertyIds(List<Property> properties) {
+        Map<Long, List<String>> map = new HashMap<>();
+        if (propertyImageRepository == null || properties == null || properties.isEmpty()) {
+            return map;
+        }
+        List<Long> ids = properties.stream().map(Property::getId).toList();
+        List<PropertyImage> allImages = propertyImageRepository.findByPropertyIdIn(ids);
+        Map<Long, List<PropertyImage>> grouped = new HashMap<>();
+        for (PropertyImage img : allImages) {
+            grouped.computeIfAbsent(img.getPropertyId(), k -> new ArrayList<>()).add(img);
+        }
+        for (Map.Entry<Long, List<PropertyImage>> entry : grouped.entrySet()) {
+            entry.getValue().sort(Comparator
+                    .comparing(PropertyImage::isCover).reversed()
+                    .thenComparingInt(PropertyImage::getSortOrder)
+                    .thenComparing(PropertyImage::getId));
+            map.put(entry.getKey(), entry.getValue().stream()
+                    .map(PropertyImageService::toPublicOrAuthUrl)
+                    .filter(url -> !url.isBlank())
+                    .toList());
+        }
+        return map;
     }
 
     private void applyPropertyFields(Property property, PropertyDtos.CreatePropertyRequest req) {

@@ -359,10 +359,11 @@ fun OwnerPropertyFormScreen(
 
     // Zero-permission Android Photo Picker (Google Play policy compliant)
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
     ) { uris ->
         if (uris.isNotEmpty()) {
-            imageRefs = (imageRefs + uris.map { it.toString() }).distinct().take(6)
+            val realExisting = imageRefs.filterNot { it.startsWith("drawable:") }
+            imageRefs = (realExisting + uris.map { it.toString() }).distinct().take(10)
         }
     }
 
@@ -643,12 +644,21 @@ fun OwnerPropertyFormScreen(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
+                val galleryPhotoCount = imageRefs.count { !it.startsWith("drawable:") }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Photos (${imageRefs.size})", style = MaterialTheme.typography.labelLarge)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("House Photos ($galleryPhotoCount gallery selected)", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = "Uploaded to backend for Admin Property Review. Complete Live CameraX GPS Verification separately after submitting.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = {
                             photoPickerLauncher.launch(
@@ -656,7 +666,8 @@ fun OwnerPropertyFormScreen(
                             )
                         },
                         border = BorderStroke(1.dp, OutbrokerRed),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed)
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = OutbrokerRed),
+                        modifier = Modifier.testTag("pick_house_photos_button")
                     ) {
                         Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))

@@ -11,3 +11,5 @@ management:
 outbroker:
   cloudflare:
     enabled: ${CLOUDFLARE_ACCESS_ENABLED:true}
+  customer-auth:
+    dev-quick-login-enabled: false

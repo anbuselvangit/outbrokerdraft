@@ -3,8 +3,12 @@ package com.outbroker.controller;
 import com.outbroker.common.ApiResponse;
 import com.outbroker.dto.PropertyDtos;
 import com.outbroker.service.CustomerPropertyService;
+import com.outbroker.service.PropertyImageService;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -16,17 +20,24 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequestMapping("/api/v1")
 public class CustomerPropertyController {
 
     private final CustomerPropertyService customerPropertyService;
+    private final PropertyImageService propertyImageService;
 
-    public CustomerPropertyController(CustomerPropertyService customerPropertyService) {
+    public CustomerPropertyController(
+            CustomerPropertyService customerPropertyService,
+            PropertyImageService propertyImageService
+    ) {
         this.customerPropertyService = customerPropertyService;
+        this.propertyImageService = propertyImageService;
     }
 
     @PostMapping("/properties")
@@ -38,6 +49,38 @@ public class CustomerPropertyController {
         PropertyDtos.PropertySummaryDto created = customerPropertyService.submitProperty(userId, request);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok("Property submitted and queued for mandatory Admin approval.", created));
+    }
+
+    @PostMapping(value = "/properties/{propertyId:[0-9]+}/images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<PropertyDtos.PropertyImageDto>> uploadPropertyImage(
+            @PathVariable Long propertyId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "cover", required = false) Boolean cover,
+            Authentication authentication
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        PropertyDtos.PropertyImageDto uploaded = propertyImageService.uploadHousePhoto(userId, propertyId, file, cover);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("House photograph uploaded to private storage.", uploaded));
+    }
+
+    @GetMapping("/properties/{propertyId:[0-9]+}/images/{imageId:[0-9]+}/content")
+    public ResponseEntity<byte[]> getPropertyImageContent(
+            @PathVariable Long propertyId,
+            @PathVariable Long imageId,
+            Authentication authentication
+    ) {
+        PropertyImageService.LoadedPropertyImage loaded =
+                propertyImageService.loadHousePhotoContent(propertyId, imageId, authentication);
+        CacheControl cacheControl = loaded.approvedPublic()
+                ? CacheControl.maxAge(5, TimeUnit.MINUTES).cachePublic()
+                : CacheControl.noStore();
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(loaded.contentType()))
+                .cacheControl(cacheControl)
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .body(loaded.bytes());
     }
 
     @PutMapping("/properties/{propertyId}")

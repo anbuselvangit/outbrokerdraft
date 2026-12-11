@@ -14,7 +14,10 @@ import com.outbroker.repository.UserRepository;
 import com.outbroker.security.JwtTokenProvider;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,6 +54,8 @@ public class CustomerAuthService {
     private final JwtTokenProvider jwtTokenProvider;
     private final long codeTtlSeconds;
     private final int maxCodeAttempts;
+    private final Environment environment;
+    private final boolean devQuickLoginEnabled;
 
     public CustomerAuthService(
             UserRepository userRepository,
@@ -61,8 +66,28 @@ public class CustomerAuthService {
             PhoneOtpSender phoneOtpSender,
             PasswordEncoder passwordEncoder,
             JwtTokenProvider jwtTokenProvider,
+            long codeTtlSeconds,
+            int maxCodeAttempts
+    ) {
+        this(userRepository, refreshTokenRepository, passwordResetTokenRepository, emailOtpTokenRepository,
+                emailOtpSender, phoneOtpSender, passwordEncoder, jwtTokenProvider,
+                codeTtlSeconds, maxCodeAttempts, null, false);
+    }
+
+    @Autowired
+    public CustomerAuthService(
+            UserRepository userRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            PasswordResetTokenRepository passwordResetTokenRepository,
+            EmailOtpTokenRepository emailOtpTokenRepository,
+            EmailOtpSender emailOtpSender,
+            PhoneOtpSender phoneOtpSender,
+            PasswordEncoder passwordEncoder,
+            JwtTokenProvider jwtTokenProvider,
             @Value("${outbroker.customer-auth.code-ttl-seconds:600}") long codeTtlSeconds,
-            @Value("${outbroker.customer-auth.max-code-attempts:5}") int maxCodeAttempts
+            @Value("${outbroker.customer-auth.max-code-attempts:5}") int maxCodeAttempts,
+            Environment environment,
+            @Value("${outbroker.customer-auth.dev-quick-login-enabled:false}") boolean devQuickLoginEnabled
     ) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -74,6 +99,8 @@ public class CustomerAuthService {
         this.jwtTokenProvider = jwtTokenProvider;
         this.codeTtlSeconds = Math.max(60L, codeTtlSeconds);
         this.maxCodeAttempts = Math.max(1, maxCodeAttempts);
+        this.environment = environment;
+        this.devQuickLoginEnabled = devQuickLoginEnabled;
     }
 
     @Transactional
@@ -127,6 +154,100 @@ public class CustomerAuthService {
             throw new ApiExceptions.ForbiddenOperationException("Account has been suspended.");
         }
         return issueCustomerTokens(user);
+    }
+
+    /**
+     * Development-only customer quick sign-in (postgres-local / dev profiles only).
+     * - Unconditionally rejected (HTTP 403) when prod profile is active or flag is disabled.
+     * - Strictly restricted to customer roles (OWNER, BUYER, TENANT, SELLER, BROKER).
+     * - Never creates or impersonates ADMIN or MODERATOR accounts.
+     * - Issues a real signed customer JWT + persisted refresh token and marks emailVerified=true
+     *   for local testing without SMTP/OTP friction.
+     */
+    @Transactional
+    public AuthDtos.AuthTokenResponse devQuickLogin(AuthDtos.DevLoginRequest req) {
+        if (isProdProfile() || !devQuickLoginEnabled) {
+            throw new ApiExceptions.ForbiddenOperationException(
+                    "Development quick sign-in is disabled in this environment."
+            );
+        }
+        String rawEmail = req.email() == null ? "" : req.email().trim().toLowerCase(Locale.ROOT);
+        String rawPassword = req.password() == null ? "" : req.password();
+        if (rawEmail.isBlank() || rawPassword.isBlank()) {
+            throw new ApiExceptions.BadRequestException("Email and password are required.");
+        }
+        String compactEmail = rawEmail.replaceAll("\\s+", "");
+        String normalizedEmail = compactEmail.contains("@") ? compactEmail : compactEmail + "@dev.outbroker.local";
+        if (normalizedEmail.length() > 160) {
+            throw new ApiExceptions.BadRequestException("Email address is too long.");
+        }
+
+        String requestedRoleRaw = (req.role() == null || req.role().isBlank()) ? "OWNER" : req.role().trim();
+        UserRole parsedRole = UserRole.parse(requestedRoleRaw)
+                .filter(UserRole::isCustomerRole)
+                .orElseThrow(() -> new ApiExceptions.ForbiddenOperationException(
+                        "Development sign-in supports customer roles only (OWNER, BUYER, TENANT, SELLER, BROKER)."
+                ));
+
+        Optional<User> existingOpt = userRepository.findByEmailIgnoreCase(normalizedEmail);
+        if (existingOpt.isPresent()) {
+            User existing = existingOpt.get();
+            if (isPortalAccount(existing)) {
+                throw new ApiExceptions.ForbiddenOperationException(
+                        "Administrator and moderator accounts cannot use development customer sign-in."
+                );
+            }
+            if (!"ACTIVE".equalsIgnoreCase(existing.getStatus())) {
+                throw new ApiExceptions.ForbiddenOperationException("Account has been suspended.");
+            }
+            existing.setRole(parsedRole.name());
+            existing.setEmailVerified(true);
+            User updated = userRepository.save(existing);
+            return issueCustomerTokens(updated);
+        }
+
+        String displayName = (req.fullName() != null && !req.fullName().isBlank())
+                ? req.fullName().trim()
+                : deriveDisplayNameFromEmail(normalizedEmail, parsedRole.name());
+
+        User user = new User();
+        user.setFullName(displayName);
+        user.setEmail(normalizedEmail);
+        user.setPhone(generateUniqueDevPhone());
+        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        user.setRole(parsedRole.name());
+        user.setStatus("ACTIVE");
+        user.setCity("Bengaluru");
+        user.setEmailVerified(true);
+        user.setPhoneVerified(false);
+
+        User saved = userRepository.save(user);
+        return issueCustomerTokens(saved);
+    }
+
+    private boolean isProdProfile() {
+        return environment != null && environment.acceptsProfiles(Profiles.of("prod"));
+    }
+
+    private String generateUniqueDevPhone() {
+        for (int i = 0; i < 20; i++) {
+            long suffix = 10_000_000L + (Math.abs(SECURE_RANDOM.nextLong()) % 90_000_000L);
+            String candidate = "+9199" + suffix;
+            if (!userRepository.existsByPhone(candidate)) {
+                return candidate;
+            }
+        }
+        return "+9199" + String.format(Locale.US, "%08d", System.nanoTime() % 100_000_000L);
+    }
+
+    private static String deriveDisplayNameFromEmail(String email, String roleName) {
+        int at = email.indexOf('@');
+        String local = at > 0 ? email.substring(0, at) : email;
+        String cleaned = local.replaceAll("[^a-zA-Z0-9]+", " ").trim();
+        if (cleaned.length() < 2) {
+            return "Dev Test " + roleName;
+        }
+        return Character.toUpperCase(cleaned.charAt(0)) + cleaned.substring(1);
     }
 
     @Transactional

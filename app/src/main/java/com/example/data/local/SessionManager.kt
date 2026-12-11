@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -25,10 +26,15 @@ class SessionManager(
         private val KEY_BACKEND_BASE_URL = stringPreferencesKey("backend_base_url")
         private val KEY_CUSTOMER_ACCESS_TOKEN = stringPreferencesKey("customer_access_token")
         private val KEY_CUSTOMER_REFRESH_TOKEN = stringPreferencesKey("customer_refresh_token")
+        private val KEY_DEBUG_ADMIN_SANDBOX = booleanPreferencesKey("debug_admin_sandbox")
     }
 
     val activeUserIdFlow: Flow<Long?> = context.sessionDataStore.data.map { prefs ->
         prefs[KEY_ACTIVE_USER_ID]?.takeIf { it > 0L }
+    }
+
+    val isDebugAdminSandboxFlow: Flow<Boolean> = context.sessionDataStore.data.map { prefs ->
+        BuildConfig.DEBUG && (prefs[KEY_DEBUG_ADMIN_SANDBOX] == true)
     }
 
     val backendBaseUrlFlow: Flow<String> = context.sessionDataStore.data.map { prefs ->
@@ -52,6 +58,7 @@ class SessionManager(
     suspend fun getBackendBaseUrl(): String = backendBaseUrlFlow.first()
     suspend fun getAccessToken(): String? = accessTokenFlow.first()
     suspend fun getRefreshToken(): String? = refreshTokenFlow.first()
+    suspend fun isDebugAdminSandbox(): Boolean = isDebugAdminSandboxFlow.first()
 
     internal suspend fun getRawStoredAccessToken(): String? =
         context.sessionDataStore.data.map { it[KEY_CUSTOMER_ACCESS_TOKEN] }.first()
@@ -72,9 +79,10 @@ class SessionManager(
         }
     }
 
-    suspend fun saveSession(userId: Long) {
+    suspend fun saveSession(userId: Long, debugAdminSandbox: Boolean = false) {
         context.sessionDataStore.edit { prefs ->
             prefs[KEY_ACTIVE_USER_ID] = userId
+            prefs[KEY_DEBUG_ADMIN_SANDBOX] = BuildConfig.DEBUG && debugAdminSandbox
         }
     }
 
@@ -99,6 +107,7 @@ class SessionManager(
             prefs.remove(KEY_ACTIVE_USER_ID)
             prefs.remove(KEY_CUSTOMER_ACCESS_TOKEN)
             prefs.remove(KEY_CUSTOMER_REFRESH_TOKEN)
+            prefs.remove(KEY_DEBUG_ADMIN_SANDBOX)
         }
     }
 }
