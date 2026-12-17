@@ -2,10 +2,14 @@
 setlocal
 title OUTBROKER3 Local Launcher (No Docker)
 
-echo Launching OUTBROKER3 (Backend + Admin Web) using local PostgreSQL database 'outbroker3'...
+echo Launching OUTBROKER (Backend + Admin Web) using PostgreSQL 19 + PostGIS database 'outbroker_db3'...
 echo.
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start-local.ps1" -DbProfile postgres-local %*
+if "%~1"=="" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start-local.ps1" -DbProfile default
+) else (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start-local.ps1" %*
+)
 set "EXIT_CODE=%ERRORLEVEL%"
 
 if not "%EXIT_CODE%"=="0" (

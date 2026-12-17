@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DB_PROFILE="${1:-postgres-local}"
+DB_PROFILE="${1:-default}"
 case "$DB_PROFILE" in
-  postgres-local|default|mysql|sqlserver) ;;
+  default|dev|postgres-local|mysql|sqlserver) ;;
   *)
-    echo "Usage: $0 [postgres-local|default|mysql|sqlserver]" >&2
+    echo "Usage: $0 [default|dev|postgres-local|mysql|sqlserver]" >&2
     exit 1
     ;;
 esac
@@ -37,19 +37,20 @@ set -a
 source "$ENV_FILE"
 set +a
 
-if [[ "$DB_PROFILE" == "default" ]]; then
+if [[ "$DB_PROFILE" == "default" || "$DB_PROFILE" == "dev" ]]; then
   export SPRING_PROFILES_ACTIVE="dev"
 else
   export SPRING_PROFILES_ACTIVE="$DB_PROFILE"
 fi
 
-if [[ -z "${DATABASE_URL:-}" && ( "$DB_PROFILE" == "postgres-local" || "$DB_PROFILE" == "default" ) ]]; then
-  export DATABASE_URL="jdbc:postgresql://localhost:5432/outbroker3"
-fi
-
-if [[ "${DATABASE_URL:-}" =~ /outbroker(\?|$) ]]; then
-  echo "Error: DATABASE_URL in outbroker-backend/.env points to '/outbroker'. Update it to jdbc:postgresql://localhost:5432/outbroker3." >&2
-  exit 1
+if [[ "$SPRING_PROFILES_ACTIVE" == "dev" || "$SPRING_PROFILES_ACTIVE" == "postgres-local" ]]; then
+  export DB_HOST="${DB_HOST:-localhost}"
+  export DB_PORT="${DB_PORT:-5432}"
+  export DB_NAME="${DB_NAME:-outbroker_db3}"
+  export DB_USERNAME="${DB_USERNAME:-postgres}"
+  if [[ -z "${DATABASE_URL:-}" ]]; then
+    unset DATABASE_URL
+  fi
 fi
 
 for req in DB_PASSWORD JWT_SECRET OUTBROKER_ADMIN_EMAIL OUTBROKER_ADMIN_PASSWORD; do

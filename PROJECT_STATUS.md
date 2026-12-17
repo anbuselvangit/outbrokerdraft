@@ -56,7 +56,7 @@ Every capability in this report is classified using five distinct, non-overlappi
 | **Android Customer App (`app/`)** | Substantially implemented (10 Compose screens incl. Email OTP & Forgot/Reset Password, Keystore Tink AEAD token encryption, zero demo accounts/quick-login, CameraX live verification) | **Unit Tested** (`45/45` JVM/Robolectric tests PASS; debug APK compiles) | **Not Runtime Verified** against live backend; favourites, enquiries, visit scheduling, and ownership document uploads remain local Room-only; phone OTP awaits an SMS provider. |
 | **Admin Web Console (`outbroker-admin-web/`)** | Substantially implemented (15 pages including V6 Moderator RBAC & Verification Review) | **Unit Tested** (`19/19` Vitest tests PASS with mocked `fetch`; `tsc -b && vite build` PASS — unchanged in this pass) | **Critical API contract drift** between `adminModeratorApi.ts` and `AdminModeratorController.java` masked by mocked unit tests; **Not Runtime Verified**. |
 | **Spring Boot Backend (`outbroker-backend/`)** | Core + V5 live verification + V6 dynamic moderator RBAC + V7 customer auth/OTP/forgot-password/rate-limit/lat-lng/property-detail implemented | **Not Tested** locally (`mvn` & `docker` unavailable in workspace) | **Confirmed compile-breaking test drift** in `ModeratorPermissionServiceTest.java` (untouched per ground rules); missing `/admin/documents/{id}/content`, `propertyType` search filter, and account erasure endpoints. |
-| **Database & Flyway Migrations** | PostgreSQL `V1`–`V7` & `postgres-local` `V1/V5/V6/V7` written (V7 strictly additive, zero data deletion/reset) | **Not Tested** locally (no Docker/PostgreSQL in workspace) | `mysql/` and `sqlserver/` migrations remain at `V1` only; V5–V7 schema and triggers have not yet been executed against a live PostgreSQL instance in this environment. |
+| **Database & Flyway Migrations** | Reconfigured for local Windows 11 **PostgreSQL 19 + PostGIS 3.7** (`outbroker_db3`, default `dev` profile, split `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USERNAME`/`DB_PASSWORD` + `DATABASE_URL` fallback); `V1`–`V7` & `postgres-local` `V1/V5/V6/V7` preserved untouched; Docker/Testcontainers kept on PostgreSQL 16 | **Not Tested** locally (`mvn`, `psql`, `docker`, & Windows PG 19 unavailable in workspace) | Flyway `10.x` (managed by Spring Boot `3.4.2`) awaits live startup verification against PostgreSQL 19; `mysql/` & `sqlserver/` remain at `V1` only. |
 
 ### Module-by-Module Status & Verification Matrix
 
@@ -239,21 +239,52 @@ Every capability in this report is classified using five distinct, non-overlappi
 
 ## Database and Migration Status
 
-- **Primary Database Engine**: PostgreSQL + PostGIS (`spring.jpa.hibernate.ddl-auto: validate`, Flyway enabled by default at `classpath:db/migration`).
-- **Execution Verification**: **Not Tested** in this workspace (Docker and PostgreSQL are unavailable locally; automated via GitHub Actions integration test job).
+- **Local Windows 11 Target Engine**: PostgreSQL **19** + PostGIS **3.7** on `localhost:5432`, database **`outbroker_db3`**, default Spring profile **`dev`** (`spring.jpa.hibernate.ddl-auto: validate`, Flyway enabled at `classpath:db/migration`). Explicit non-PostGIS fallback profile `postgres-local` remains available (`classpath:db/migration/postgres-local`).
+- **Docker & Testcontainers Separation**: `docker-compose.yml` (`postgis/postgis:16-3.4-alpine`), `CustomerAuthPostgresIntegrationTest` (`postgis/postgis:16-3.4`), and `LiveVerificationPostgresIntegrationTest` (`postgres:16-alpine`) remain isolated on **PostgreSQL 16** as intended.
+- **Execution Verification**: **Not Runtime Verified** against PostgreSQL 19 in this workspace (`mvn`, `psql`, `pwsh`, and PostgreSQL 19 are unavailable inside this cloud container). Preflight script `scripts/preflight-postgres19.ps1` and launcher checks are ready for Windows 11 execution.
 
 ### Flyway Migration Matrix
 
 | Dialect Directory | Migration Files Present | Schema Scope | Status |
 | :--- | :--- | :--- | :--- |
 | `outbroker-backend/src/main/resources/db/migration/` (Primary PostgreSQL + PostGIS) | `V1__enable_postgis.sql`<br>`V2__outbroker_schema.sql`<br>`V3__auth_tokens_and_reset.sql`<br>`V4__approval_queue_and_security_hardening.sql`<br>`V5__verification_submissions_and_hardening.sql`<br>`V6__dynamic_moderator_permissions_and_verification_hardening.sql`<br>`V7__password_reset_attempts_and_email_otp.sql` | PostGIS, core tables, refresh & reset tokens, approval queue & single-ADMIN partial unique index, live photo verification submissions + append-only triggers + `ON DELETE RESTRICT`, dynamic moderator RBAC tables + zero-grandfathering reset, and V7 additive `password_reset_tokens.attempt_count` + `email_otp_tokens` table (zero data deletion/reset). | **Implemented** (`V1`–`V7` additive; `V1`–`V6` untouched); **Not Tested** locally. |
-| `outbroker-backend/src/main/resources/db/migration/postgres-local/` | `V1__outbroker_postgres_local.sql`<br>`V5__verification_submissions_and_hardening.sql`<br>`V6__dynamic_moderator_permissions_and_verification_hardening.sql`<br>`V7__password_reset_attempts_and_email_otp.sql` | Local PostgreSQL without PostGIS extension (includes V7 additive auth/OTP changes). | **Implemented**; **Not Tested** locally. |
+| `outbroker-backend/src/main/resources/db/migration/postgres-local/` | `V1__outbroker_postgres_local_schema.sql`<br>`V5__verification_submissions_and_hardening.sql`<br>`V6__dynamic_moderator_permissions_and_verification_hardening.sql`<br>`V7__password_reset_attempts_and_email_otp.sql` | Explicit fallback PostgreSQL without PostGIS extension (opt-in only via `postgres-local`). | **Preserved Untouched**; **Not Executed** locally. |
 | `outbroker-backend/src/main/resources/db/migration/mysql/` | `V1__outbroker_mysql_schema.sql` | Initial base schema only (**missing V5–V7**). | **Outdated / Behind PostgreSQL**. |
 | `outbroker-backend/src/main/resources/db/migration/sqlserver/` | `V1__outbroker_sqlserver_schema.sql` | Initial base schema only (**missing V5–V7**). | **Outdated / Behind PostgreSQL**. |
 
 ---
 
 ## Latest Changes
+
+### PostgreSQL 19 + PostGIS 3.7 Local Development Reconfiguration (`2026-12-17`)
+
+1. **Changes Implemented**:
+   - Reconfigured Spring Boot datasource properties (`application.yml`, `application-postgres-local.yml`) to compose `jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:outbroker_db3}` from split environment variables while preserving optional `DATABASE_URL` override for cloud/container deployments.
+   - Switched default local Windows/shell startup profile to **`dev`** (PostGIS track `V1`–`V7`) targeting **`outbroker_db3`**, retaining `postgres-local` as an explicit non-PostGIS fallback and preserving `application-prod.yml`.
+   - Added `<postgresql.version>42.7.15</postgresql.version>` in `outbroker-backend/pom.xml` while keeping Spring Boot `3.4.2` BOM management for Flyway (`10.x` with `flyway-core` + `flyway-database-postgresql`) and Hibernate `6.6` (`PostgreSQLDialect`).
+   - Built a strictly read-only preflight verification script (`scripts/preflight-postgres19.ps1`) and integrated it into `scripts/start-local.ps1` and `start-outbroker.bat` so startup checks Java 21, PostgreSQL 19 major version, port `5432`, `outbroker_db3` existence, PostGIS extension availability, and Flyway history without exposing passwords or mutating databases.
+2. **Files Modified**: `outbroker-backend/pom.xml`, `outbroker-backend/src/main/resources/application.yml`, `outbroker-backend/src/main/resources/application-dev.yml`, `outbroker-backend/src/main/resources/application-postgres-local.yml`, `outbroker-backend/.env.example`, `start-outbroker.bat`, `scripts/start-local.ps1`, `scripts/start-local.sh`, `PROJECT_STATUS.md`.
+3. **Files Created**: `scripts/preflight-postgres19.ps1`.
+4. **Dependency Changes**: Added `<postgresql.version>42.7.15</postgresql.version>` in `outbroker-backend/pom.xml` (compatible with Java 21, Spring Boot `3.4.2`, Hibernate `6.6`, PostgreSQL 19). Preserved Spring Boot `3.4.2` BOM-managed Flyway `10.x` (`flyway-core` + `flyway-database-postgresql`) rather than forcing Flyway `11`/`12` (which breaks Spring Boot `3.4.x` `FlywayAutoConfiguration` via removed `cleanOnValidationError`).
+5. **PostgreSQL 19 Configuration**: `DB_HOST=localhost`, `DB_PORT=5432`, `DB_NAME=outbroker_db3`, `DB_USERNAME=postgres`, `DB_PASSWORD` read securely from `outbroker-backend/.env` or environment (never hardcoded or printed); default profile is `dev`.
+6. **PostGIS Verification**: `V1__enable_postgis.sql` (`CREATE EXTENSION IF NOT EXISTS postgis`) and `V2__outbroker_schema.sql` (`GEOGRAPHY(Point, 4326)` generated column + `GIST` index) are intact. `scripts/preflight-postgres19.ps1` inspects `pg_available_extensions` and `PostGIS_Version()` read-only on Windows 11.
+7. **Flyway Migration Status**: `V1`–`V7` SQL scripts in `db/migration/` (and fallback `postgres-local/`) remain 100% untouched with checksums intact. No `V8` migration was needed.
+8. **Docker / Testcontainers Separation**: `docker-compose.yml` (`postgis/postgis:16-3.4-alpine`), `CustomerAuthPostgresIntegrationTest.java` (`postgis/postgis:16-3.4`), and `LiveVerificationPostgresIntegrationTest.java` (`postgres:16-alpine`) remain unchanged on PostgreSQL 16.
+9. **Commands to Start the Backend (Windows 11)**:
+   - Preflight only (read-only): `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight-postgres19.ps1`
+   - Full local launcher (Backend + Admin Web): `.\start-outbroker.bat` (or `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-local.ps1 -DbProfile dev`)
+   - Backend standalone (inside `outbroker-backend\` with `.env` configured): `mvn spring-boot:run`
+10. **Commands to Start the Frontend (Admin Web React/Vite)**:
+    - Automated via `.\start-outbroker.bat`, or standalone inside `outbroker-admin-web\`: `npm ci` (first run) then `npm run dev` (`http://localhost:5173`).
+11. **Remaining Manual Verification (Windows 11 Laptop)**:
+    - Install PostgreSQL 19 + pgAdmin 4 + Stack Builder PostGIS 3.7 bundle on port `5432`.
+    - Create empty database `outbroker_db3` owned by `postgres` in pgAdmin 4 or `psql`.
+    - Configure `outbroker-backend/.env` (or let `start-local.ps1` prompt securely) and execute `.\scripts\preflight-postgres19.ps1`.
+    - Execute `mvn clean compile`, `mvn package`, and `mvn spring-boot:run` in `outbroker-backend\`, verify Flyway `V1`–`V7`, `GET http://localhost:8080/api/v1/health`, Admin Web (`http://localhost:5173`), and Android emulator (`http://10.0.2.2:8080/api/v1/`) communication.
+12. **Known Issues & Unresolved Compatibility Risks**:
+    - **Flyway `10.x` vs PostgreSQL 19**: Spring Boot `3.4.2` bundles Flyway `10.x` (`10.20.x`) predating PostgreSQL 19 (Nov 2026); at live startup against PG 19 it may emit `Flyway upgrade recommended` or refuse PG 19 depending on strictness. Verify on Windows 11 before bumping `<flyway.version>` or Spring Boot parent.
+    - **Pre-existing Backend Test Compile Drift (`BUG-01`)**: `ModeratorPermissionServiceTest.java` has pre-existing signature mismatches unrelated to PostgreSQL 19, blocking `mvn test-compile` until fixed.
+    - **Cloud Sandbox Tooling Boundary**: `mvn`, `psql`, `pwsh`, and `docker` are unavailable inside this container; only static checks (`pom.xml` XML check, `bash -n`, PowerShell brace/paren checks, Android `compile_applet`, and repo-wide grep) executed here.
 
 ### Curated Summary of Most Recent Engineering Work
 - **Customer Auth, Security Hardening & Property Detail (V7)**:

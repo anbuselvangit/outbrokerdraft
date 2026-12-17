@@ -1,9 +1,9 @@
-# Standard local PostgreSQL profile (NO PostGIS extension required)
+# Explicit non-PostGIS fallback local PostgreSQL profile (opt-in only; default local profile is 'dev' with PostGIS)
 # Activate with: SPRING_PROFILES_ACTIVE=postgres-local
 
 spring:
   datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/outbroker3}
+    url: ${DATABASE_URL:jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:outbroker_db3}}
     username: ${DB_USERNAME:postgres}
     password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver

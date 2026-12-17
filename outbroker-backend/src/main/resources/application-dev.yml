@@ -1,3 +1,5 @@
+# Default local development profile: PostgreSQL 19 + PostGIS 3.7 (database: outbroker_db3)
+# Uses classpath:db/migration (V1-V7 with PostGIS) and Hibernate ddl-auto=validate from application.yml
 logging:
   level:
     com.outbroker: DEBUG
