@@ -5,13 +5,13 @@
 <!-- AUTO-STATUS:META:START -->
 | Metadata Field | Value |
 | :--- | :--- |
-| **Report Last Updated (UTC)** | `2026-12-11T21:14:56Z` |
+| **Report Last Updated (UTC)** | `2026-12-17T18:58:51Z` |
 | **Git Branch** | `main` |
-| **Inspected Git Commit Hash** | `fac9ef995dba74be051558c100bce89407e9a1f7` |
-| **Inspected Commit Date (UTC)** | `2026-12-12T02:42:01+05:30` |
+| **Inspected Git Commit Hash** | `c36c5ba701dc0eedcfc873c9faa15ca77266b6b6` |
+| **Inspected Commit Date (UTC)** | `2026-12-18T00:27:13+05:30` |
 | **Inspected Commit Author** | `Anbuselvan sundar` |
 | **Last Recorded Upstream Baseline Commit** | `0e374dde5b8ae7c152538434f113fb18983347cd` (`2026-12-07`, from `OUTBROKER_PHASE2_TEST_REPORT.md`) |
-| **Update Source** | [GitHub Actions Run #48876706473](https://github.com/anbuselvangit/outbrokerdraft/actions/runs/48876706473) |
+| **Update Source** | [GitHub Actions Run #50132169043](https://github.com/anbuselvangit/outbrokerdraft/actions/runs/50132169043) |
 
 ### Component Versions (Parsed From Repository Manifests)
 
@@ -179,7 +179,7 @@ Every capability in this report is classified using five distinct, non-overlappi
 ## Testing and Build Status
 
 <!-- AUTO-STATUS:CI_EVIDENCE:START -->
-### Latest Verified Execution Summary (`2026-12-11T21:14:56Z` — Automated CI Verification)
+### Latest Verified Execution Summary (`2026-12-17T18:58:51Z` — Automated CI Verification)
 
 | Suite / Check | Verification Tier | Status | Exact Executed Evidence / Constraint |
 | :--- | :--- | :--- | :--- |
@@ -225,6 +225,7 @@ Every capability in this report is classified using five distinct, non-overlappi
 <!-- AUTO-STATUS:AUDIT_HISTORY:START -->
 | Date (UTC) | Commit SHA | Versions (Backend / Web / Android) | Backend CI | Admin Web CI | Android CI | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `2026-12-17T18:58:51Z` | `c36c5ba` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `FAIL` (compile: FAIL, unit: BLOCKED) | `PASS` (test: PASS, build: PASS) | `PASS` (compile: PASS, unit: PASS) | Automated CI run #50132169043 (Integration: BLOCKED). |
 | `2026-12-11T21:14:56Z` | `fac9ef9` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `FAIL` (compile: FAIL, unit: BLOCKED) | `PASS` (test: PASS, build: PASS) | `PASS` (compile: PASS, unit: PASS) | Automated CI run #48876706473 (Integration: BLOCKED). |
 | `2026-12-11T18:56:23Z` | `7f42c63` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `FAIL` (compile: FAIL, unit: BLOCKED) | `PASS` (test: PASS, build: PASS) | `PASS` (compile: PASS, unit: PASS) | Automated CI run #48852249923 (Integration: BLOCKED). |
 | `2026-12-10T15:55:17Z` | `3d11af5` | `0.2.0-SNAPSHOT` (`0.5.0-live-verification`) / `1.0.0` / `1.0` | `FAIL` (compile: FAIL, unit: BLOCKED) | `PASS` (test: PASS, build: PASS) | `PASS` (compile: PASS, unit: PASS) | Automated CI run #48585860636 (Integration: BLOCKED). |
@@ -299,6 +300,8 @@ Every capability in this report is classified using five distinct, non-overlappi
 
 | Commit SHA | Date (UTC) | Author | Subject |
 | :--- | :--- | :--- | :--- |
+| `c36c5ba` | `2026-12-18T00:27:13+05:30` | `Anbuselvan sundar` | chore(backend): update database configuration and default profile |
+| `e961943` | `2026-12-11T21:14:56Z` | `github-actions[bot]` | chore(docs): update PROJECT_STATUS.md [skip ci] |
 | `fac9ef9` | `2026-12-12T02:42:01+05:30` | `Anbuselvan sundar` | feat(auth): add debug admin sandbox session and preview UI |
 | `bcbd396` | `2026-12-11T18:56:24Z` | `github-actions[bot]` | chore(docs): update PROJECT_STATUS.md [skip ci] |
 | `7f42c63` | `2026-12-12T00:23:24+05:30` | `Anbuselvan sundar` | feat(auth): add debug admin sandbox and dev login support |
@@ -307,8 +310,6 @@ Every capability in this report is classified using five distinct, non-overlappi
 | `cb38e06` | `2026-12-08T18:37:35Z` | `github-actions[bot]` | chore(docs): update PROJECT_STATUS.md [skip ci] |
 | `e081a37` | `2026-12-09T00:05:49+05:30` | `Anbuselvan sundar` | fix(auth): standardize DTO field names and enhance security filters |
 | `28df3f0` | `2026-12-08T16:55:31Z` | `github-actions[bot]` | chore(docs): update PROJECT_STATUS.md [skip ci] |
-| `a7ce674` | `2026-12-08T22:22:31+05:30` | `Anbuselvan sundar` | feat: implement secure authentication and password reset |
-| `7115cc7` | `2026-12-08T16:24:27Z` | `github-actions[bot]` | chore(docs): update PROJECT_STATUS.md [skip ci] |
 <!-- AUTO-STATUS:RECENT_COMMITS:END -->
 
 ---
